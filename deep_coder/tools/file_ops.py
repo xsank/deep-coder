@@ -107,6 +107,25 @@ class WriteFileTool(Tool):
             return ToolResult.error(f"Failed to write file: {e}")
 
 
+def _edit_hint(content: str, old: str) -> str:
+    """Suggest where to re-read, without sending unapproved source or editing fuzzily."""
+    anchor = max((line.strip() for line in old.splitlines()), key=len, default="")
+    hits = []
+    if anchor:
+        for n, line in enumerate(content.splitlines(), 1):
+            if anchor in line:
+                hits.append(n)
+                if len(hits) >= 4:
+                    break
+    if not hits:
+        return " 请重新读取目标范围，检查缩进和换行，去掉行号后精确匹配。"
+    places = ", ".join(f"L{n}" for n in hits)
+    return (
+        f" 候选行 {places}。用 read_file(offset={max(0, hits[0] - 4)}, limit=10) "
+        "核对缩进和上下文，去掉行号后用同一工具重试唯一匹配。"
+    )
+
+
 class EditFileTool(Tool):
     @property
     def name(self) -> str:
@@ -157,14 +176,16 @@ class EditFileTool(Tool):
             return ToolResult.error(f"File not found: {path}")
         try:
             content = path.read_text(encoding="utf-8")
+            if not old_string:
+                return ToolResult.error("old_string cannot be empty. Use a unique match.")
             count = content.count(old_string)
             if count == 0:
                 return ToolResult.error(
-                    f"old_string not found in {path}. Make sure the string matches exactly."
+                    f"old_string not found in {path}." + _edit_hint(content, old_string)
                 )
             if count > 1 and not replace_all:
                 return ToolResult.error(
-                    f"old_string found {count} times. Use replace_all=true or provide more context."
+                    f"old_string found {count} times." + _edit_hint(content, old_string)
                 )
             if replace_all:
                 new_content = content.replace(old_string, new_string)
@@ -370,13 +391,14 @@ class MultiEditFileTool(Tool):
         missing: list[int] = []
         for i, edit in enumerate(edits):
             old = edit.get("old_string", "")
-            if old not in content:
+            if not old or old not in content:
                 missing.append(i + 1)
 
         if missing:
             return ToolResult.error(
                 f"old_string not found for edit(s) #{', #'.join(str(n) for n in missing)}. "
                 "No changes applied."
+                + _edit_hint(content, edits[missing[0] - 1].get("old_string", ""))
             )
 
         applied = 0
@@ -388,6 +410,7 @@ class MultiEditFileTool(Tool):
                 return ToolResult.error(
                     f"old_string found {count} times (edit #{applied + 1}). "
                     "Provide more context to make it unique. No changes applied."
+                    + _edit_hint(content, old)
                 )
             content = content.replace(old, new, 1)
             applied += 1

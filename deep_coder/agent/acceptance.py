@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from deep_coder.agent.routing import _FILES
@@ -77,6 +77,7 @@ class ChangeCheck:
     # Only a proven lack of target edits warrants a correction. A conflict or
     # partial progress on a multi-file request must not trigger the same policy.
     edit_gap: str = ""
+    files: tuple[FileSnapshot, ...] = field(default=(), repr=False)
 
     def correction(self, request: str) -> str:
         targets = ", ".join(dict.fromkeys(_FILES.findall(request)))[:240]
@@ -96,11 +97,8 @@ def validate_changes(
         changes = SnapshotTracker.preflight(records, root)
     except (OSError, ValueError, RuntimeError) as exc:
         return ChangeCheck([], str(exc))
-    paths = sorted(
-        Path(s.file_path).relative_to(root).as_posix()
-        for s in changes
-        if s.original_content != s.expected
-    )
+    files = tuple(s for s in changes if s.original_content != s.expected)
+    paths = sorted(Path(s.file_path).relative_to(root).as_posix() for s in files)
     required |= bool(records)
     if required and not paths:
         return ChangeCheck(
@@ -129,5 +127,123 @@ def validate_changes(
                     paths,
                     f"未检测到目标文件 {missing} 的实际修改。",
                     "" if matched_request or hits else "修改未命中目标文件",
+                    files,
                 )
-    return ChangeCheck(paths)
+    return ChangeCheck(paths, files=files)
+
+
+def round_progress(previous: Plan | None, records: list[FileSnapshot], check: bool | None) -> str:
+    """Compare actual content at two approved boundaries, including write-then-revert."""
+    start = previous.snapshot_end if previous else 0
+    if start is None or not 0 <= start <= len(records):
+        return "unknown"
+    before: dict[str, str | None] = {}
+    after: dict[str, str | None] = {}
+    for snap in records[start:]:
+        before.setdefault(snap.file_path, snap.original_content)
+        after[snap.file_path] = snap.expected
+    if before != after:
+        return "changed"
+    if check and (not previous or not previous.check_passed):
+        return "check_passed"
+    return "unchanged"
+
+
+def new_action(current: Plan, proposed: Plan) -> bool:
+    """Allow a concrete fix after inspection, not another pass over the same work."""
+
+    def actions(plan: Plan) -> set[str]:
+        result = set()
+        for t in plan.tasks:
+            tools = set(t.tools_needed)
+            if t.allowed_tools is not None:
+                tools.intersection_update(t.allowed_tools)
+            if FILE_TOOLS.intersection(tools) or (
+                not t.tools_needed
+                and edit_requested(t.description)
+                and (t.allowed_tools is None or FILE_TOOLS.intersection(t.allowed_tools))
+            ):
+                result.add("edit")
+            if "exec_shell" in tools:
+                result.add("check")
+        return result
+
+    attempted = actions(current)
+    if any(t.write_attempts for t in current.tasks):
+        attempted.add("edit")
+    if any("exec_shell" in t.used_tools for t in current.tasks):
+        attempted.add("check")
+    return bool(actions(proposed) - attempted)
+
+
+# Reviewer labels describe a claimed gap only. They cannot change the decision,
+# grant tools, or override independent validation.
+REVIEW_CODES = ("missing_change", "incorrect_change", "evidence", "tests", "other")
+
+
+@dataclass
+class FollowUp:
+    round: int
+    reason_code: str
+    runtime_issue: str
+    progress: str
+    task_count: int
+    reason: str = field(repr=False)
+    decision: str = "blocked"
+
+    def public(self) -> dict[str, int | str]:
+        """Export counters and fixed labels only, including on checkpoint restore."""
+        return {
+            "round": self.round,
+            "reason_code": self.reason_code,
+            "runtime_issue": self.runtime_issue,
+            "progress": self.progress,
+            "task_count": self.task_count,
+            "decision": self.decision,
+        }
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.round) is not int
+            or self.round < 1
+            or type(self.task_count) is not int
+            or not 0 <= self.task_count <= 64
+            or not isinstance(self.reason, str)
+            or self.reason_code not in REVIEW_CODES
+            or self.runtime_issue
+            not in (
+                "none",
+                "no_write",
+                "no_net_change",
+                "wrong_target",
+                "file_check",
+                "tool_error",
+                "task_failed",
+                "check_failed",
+            )
+            or self.progress not in ("unknown", "changed", "check_passed", "unchanged")
+            or self.decision
+            not in (
+                "blocked",
+                "invalid_plan",
+                "round_limit",
+                "no_progress",
+                "rejected",
+                "scheduled",
+            )
+        ):
+            raise ValueError("补做记录无效")
+
+
+def runtime_issue(plan: Plan, changes: ChangeCheck) -> str:
+    if plan.check_passed is False:
+        return "check_failed"
+    if any(t.tool_errors for t in plan.tasks):
+        return "tool_error"
+    if changes.error:
+        return {
+            "没有成功的文件写入": "no_write",
+            "没有文件净变化": "no_net_change",
+            "修改未命中目标文件": "wrong_target",
+        }.get(changes.edit_gap, "file_check")
+    return "task_failed" if plan.failed_tasks else "none"

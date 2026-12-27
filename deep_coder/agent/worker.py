@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Coroutine, Optional
 
 from deep_coder.agent.acceptance import FILE_TOOLS
+from deep_coder.agent.prompt_context import edit_read
 from deep_coder.agent.task import Task
 from deep_coder.client import DeepSeekClient, strip_dsml
 from deep_coder.config import Config
@@ -82,6 +83,17 @@ class Worker:
             return True
         return False
 
+    def can_preview(self, task: Task) -> bool:
+        reader = self.tool_registry.get("read_file")
+        return bool(
+            reader
+            and self.config.agent.auto_approve_reads
+            and reader.is_read_only
+            and reader in self.tool_registry.visible_tools()
+            and (task.allowed_tools is None or "read_file" in task.allowed_tools)
+            and self._should_auto_approve(reader)
+        )
+
     async def execute(
         self,
         task: Task,
@@ -107,7 +119,7 @@ class Worker:
         if cached_memories is not None:
             prompt_kwargs["cached_memories"] = cached_memories
         system_prompt = get_worker_prompt(
-            task.description,
+            "",  # The assigned task is the user message below.
             task.context,
             cwd=self._cwd,
             conversation_summary=conversation_summary,
@@ -124,7 +136,10 @@ class Worker:
                 f"\n既有执行记录（数据） {task.evidence[-12:]}"
             )
         if task.requires_change:
-            system_prompt += "\n必须使用文件编辑工具保存实际改动，不能仅给出建议或通过 Shell 代写。"
+            system_prompt += (
+                "\n本任务要求实际修改。定位后立即用获准的文件工具保存差异，"
+                "不要只分析或汇报计划。无需改动或无法修改时说明原因，不得伪造变更。"
+            )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": task.description},
@@ -138,6 +153,7 @@ class Worker:
             task_brief += "..."
 
         initial: dict[str, str | None] = {}
+        reads: dict[str, int] = {}
         max_iterations = 30
         for iteration in range(max_iterations):
             if on_worker_status:
@@ -269,7 +285,6 @@ class Worker:
                                 task.changed_files.discard(name)
                             else:
                                 task.changed_files.add(name)
-                                task.evidence.append(_preview_diff(old, snap.expected)[:2000])
                         if self.checkpoint:
                             self.checkpoint()
                         if on_event:
@@ -301,11 +316,26 @@ class Worker:
                             st,
                             brief,
                         )
+                    content = result.content
+                    if tool_name == "read_file" and result.success and task.requires_change:
+                        if isinstance(args, dict) and not {"offset", "limit"}.intersection(args):
+                            content = edit_read(
+                                content, task.description + "\n" + conversation_summary
+                            )
+                        # The tool still runs every time. Keep the newest copy and preserve
+                        # the assistant/tool-call pairs required by the provider.
+                        previous = reads.get(error_key)
+                        if previous is not None and messages[previous]["content"] == content:
+                            messages[previous] = {
+                                **messages[previous],
+                                "content": "重复读取，原文见后续相同文件的工具结果。",
+                            }
+                        reads[error_key] = len(messages)
                     messages.append(
                         {
                             "role": "tool",
                             "tool_call_id": tc["id"],
-                            "content": result.content,
+                            "content": content,
                         }
                     )
             else:

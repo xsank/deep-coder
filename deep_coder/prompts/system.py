@@ -86,7 +86,8 @@ def get_worker_prompt(
         parts.append(f"\n## User Memories\n{mem}")
     if conversation_summary:
         parts.append(f"\n## Conversation Context\n{conversation_summary}")
-    parts.append(f"\n## Your Assigned Task\n{task_description}")
+    if task_description:
+        parts.append(f"\n## Your Assigned Task\n{task_description}")
     if task_context:
         parts.append(f"\n## Additional Context\n{task_context}")
     return "\n".join(parts)

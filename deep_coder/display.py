@@ -589,7 +589,7 @@ def print_help() -> None:
 - `/mode [auto|economy|quality]` 查询或切换路由 · `/model` 上次选择和原因
 - `/cost` 用量与人民币估算 · `/config` 配置
 - `/checkpoints` 列出任务 · `/restore [ID]` 恢复 · `/rollback [ID]` 整体回滚文件
-- `/context add 路径[:起始-结束]` 选择代码 · `/context list|remove|clear` 管理选择
+- `/context add 路径[:起始-结束|#符号]` 选择代码 · `/context list|remove|clear` 管理选择
 - `/diff` 文件工具的累计改动 · `/undo` 撤销最后一次文件工具修改
 - `/save [名称]` 保存对话 · `/resume [名称]` 列出或恢复对话
 - `/compact` 压缩上下文 · `/clear` 清除对话和撤销记录

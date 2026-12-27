@@ -78,11 +78,12 @@ def replay(files, case):
     async def respond(messages, model_role, **kwargs):
         if not kwargs.get("tools"):
             if "Runtime evidence:" in messages[-1]["content"]:
-                return {"content": ticks + 'json\n{"status":"complete"}\n' + ticks + "\nDone"}
+                return {"content": '{"status":"complete","report":"Done"}'}
             tasks = [
                 {
                     "id": f"task{i}",
                     "description": name,
+                    "tools_needed": ["read_file", "edit_file"],
                     "depends_on": ["task0"] if case == "rename" and i else [],
                 }
                 for i, name in enumerate(files)
@@ -171,6 +172,8 @@ async def trial(case, variant, args):
             variant=variant,
             route=agent.route_summary(),
             rounds=agent.last_rounds,
+            followups=agent.last_followups,
+            review_repairs=agent.last_review_repairs,
             agent_status=agent.last_status,
             budget_reached=(client.usage.total_cost >= args.budget) if args.live else None,
             net_changes=[Path(path).name for path, _, _ in registry.snapshots.get_diffs()],

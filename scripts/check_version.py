@@ -57,8 +57,15 @@ def main() -> None:
     package = project["name"].replace("-", "_")
     install = f"{release}/{package}-{version}-py3-none-any.whl"
     vsix = f"{release}/deep-coder-{version}.vsix"
+    if version not in read(ROOT / "README.md"):
+        raise SystemExit("Update the README version")
+    # Release URLs live in the installation guide. Check local links offline.
+    for page in [ROOT / "README.md", *(ROOT / "doc").glob("*.md")]:
+        for target in re.findall(r"\]\(([^)\s]+)\)", read(page)):
+            if "://" not in target and not (page.parent / target.split("#")[0]).is_file():
+                raise SystemExit(f"{page} links to missing {target}")
     documents = {
-        "README.md": read(ROOT / "README.md"),
+        "doc/installation.md": read(ROOT / "doc/installation.md"),
         "plugins/vscode/README.md": read(EXT / "README.md"),
         "CHANGELOG.md": notes,
     }

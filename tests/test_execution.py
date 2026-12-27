@@ -174,3 +174,37 @@ def test_cached_task_uses_new_verifier_without_inference(run):
     assert cached["cached"] and cached["verified"] is False and cached["cost_cny"] == 0
     assert cached["usage"]["requests"] == 0
     assert len(history()) == 1
+
+
+def test_followup_labels_export_without_reviewer_text(run):
+    more = json.dumps(
+        {
+            "status": "continue",
+            "plan": "inspect",
+            "reason_code": "tests",
+            "reason": "private detail fake-secret",
+            "tasks": [{"id": "read", "description": "读取 sample.py"}],
+        }
+    )
+    row = run(
+        one_task("fix"),
+        WRITE,
+        "written",
+        more,
+        call("read_file", file_path="sample.py"),
+        "checked",
+        COMPLETE,
+        options=["--allow-write", "--verify", VERIFY],
+    )
+    assert row["followups"] == [
+        dict(
+            round=1,
+            reason_code="tests",
+            runtime_issue="none",
+            progress="changed",
+            task_count=1,
+            decision="scheduled",
+        )
+    ]
+    assert "private detail" not in json.dumps(row)
+    assert "private detail" not in json.dumps(history())

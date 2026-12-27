@@ -1,5 +1,23 @@
 # 更新日志
 
+## 0.2.3
+
+2026-12-27
+
+- 仓库地图优化路径、限定名、拆词和导入关联排序，新增 Go、Java、TypeScript/TSX 符号范围选择。无需安装语言服务器。
+- 已批准的编辑任务可在自动读取权限内预载小文件或目标符号。长文件读取保留相关行，重复读取和复核摘要去重，精确编辑失败时提示候选行。
+- 验收使用单个 JSON 对象返回报告或补做计划，兼容既有分段格式。继续检查实际文件差异、工具错误、必跑检查、任务依赖和授权。
+- 评测 JSON 增加首轮交付率和验收格式纠正次数，新增 `python -m benchmarks.context_size` 离线输入体积对照。
+- 复核根据已校验的文件快照重建跨轮净差异。小补丁完整保留，大补丁优先展示关键分支和各处修改，恢复检查点后仍可核对。
+- 已有改动时，补做后若文件和检查均无新进展，复核再次请求重复补做会保留未通过状态并提前停止。`exec` 和评测 JSON 记录补做原因、运行时问题与处理决定。
+- 首页精简为快速开始、文档导航和历史评测。配置、使用、验收和评测移至 [doc/](https://github.com/xsank/deep-coder/tree/v0.2.3/doc)。
+
+[小规模付费验收](https://github.com/xsank/deep-coder/blob/v0.2.3/benchmarks/RESULTS-0.2.3-review.md)覆盖 DAG 和 Retry 两道 Python 题。6 次试验均首轮交付并通过独立复评，估算共 ¥0.12956。其中一次需要更正验收格式。样本有限，费用和交付率会因项目而异。
+
+升级前请关闭旧服务。可下载对应系统的[独立程序](https://github.com/xsank/deep-coder/releases/tag/v0.2.3)或安装 [CLI wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.3/deep_coder_cli-0.2.3-py3-none-any.whl)。请同步升级 [VS Code 插件](https://github.com/xsank/deep-coder/releases/download/v0.2.3/deep-coder-0.2.3.vsix)，安装后重载窗口。
+
+[安装说明](https://github.com/xsank/deep-coder/blob/v0.2.3/doc/installation.md) · [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.3/SHA256SUMS) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.2.2...v0.2.3)
+
 ## 0.2.2
 
 2026-12-27

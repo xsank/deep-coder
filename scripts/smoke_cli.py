@@ -57,7 +57,7 @@ parts = [
     ),
     tool(3, "exec_shell", {"command": "python -m unittest -q"}),
     {"content": "Updated sample.py and ran unittest."},
-    {"content": block({"status": "complete"}) + "\nSMOKE_FINISHED"},
+    {"content": json.dumps({"status": "complete", "report": "SMOKE_FINISHED"})},
 ]
 requests = []
 
@@ -152,6 +152,8 @@ def run():
             proc.sendline("/exit")
             proc.expect(pexpect.EOF)
             assert "OK" in requests[4]["messages"][-1]["content"]
+            assert requests[-1]["response_format"] == {"type": "json_object"}
+            assert all("response_format" not in r for r in requests[:-1])
             # Repeat through the real non-interactive entry point. No model shell
             # grant is needed when the caller specifies the independent check.
             requests.clear()

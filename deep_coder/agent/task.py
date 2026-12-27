@@ -93,6 +93,10 @@ class Plan:
     # Runtime evidence, never accepted from a model-generated plan.
     diagnostics: dict[str, int | str] = field(default_factory=dict, init=False)
 
+    # Boundary in the request's undo stack, preserved when a review is resumed.
+    snapshot_end: int | None = field(default=None, init=False)
+    check_passed: bool | None = field(default=None, init=False)
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Plan:
         return cls(

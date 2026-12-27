@@ -129,8 +129,36 @@ def metrics(items):
     cached = sum(i.get("cached_tokens") or 0 for i in items)
     requests = sum(i.get("requests") or 0 for i in items)
     pro = sum(i.get("pro_requests") or 0 for i in items)
+    # A single round may involve multiple writes. Require independent grading
+    # and a net change. Do not infer first-round delivery from old reports.
+    first_round = None
+    if graded and all(isinstance(i.get("rounds"), list) for i in items):
+        first_round = sum(
+            1
+            for i in graded
+            if i["passed"]
+            and i["reported"]
+            and len(i["rounds"]) == 1
+            and isinstance(i["rounds"][0], dict)
+            and i["rounds"][0].get("net_files")
+            and not i["rounds"][0].get("edit_gap")
+        )
+    reasons = stops = None
+    if n and all(isinstance(i.get("followups"), list) for i in items):
+        followups = [f for i in items for f in i["followups"]]
+        reasons = dict(Counter(f["reason_code"] for f in followups))
+        stops = sum(f["decision"] == "no_progress" for f in followups)
     return dict(
         runs=n,
+        followup_reasons=reasons,
+        no_progress_stops=stops,
+        first_round_completed=first_round,
+        first_round_completion_rate=first_round / n if first_round is not None else None,
+        review_repairs=(
+            sum(i["review_repairs"] for i in items)
+            if n and all(isinstance(i.get("review_repairs"), int) for i in items)
+            else None
+        ),
         verified=len(graded),
         unverified=n - len(graded),
         passed=successes,

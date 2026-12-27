@@ -7,11 +7,24 @@ import json
 import re
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Callable, Coroutine, Iterator, Optional
 
-from deep_coder.agent.acceptance import claims_edit, edit_requested, scope_plan, validate_changes
+from deep_coder.agent.acceptance import (
+    REVIEW_CODES,
+    FollowUp,
+    claims_edit,
+    edit_requested,
+    new_action,
+    round_progress,
+    runtime_issue,
+    scope_plan,
+    validate_changes,
+)
 from deep_coder.agent.checkpoints import Checkpoints, Run
-from deep_coder.agent.routing import Route, choose_route, needs_pro_review, skill_role
+from deep_coder.agent.evidence import review_changes
+from deep_coder.agent.prompt_context import clipped, planning_history
+from deep_coder.agent.routing import _FILES, Route, choose_route, needs_pro_review, skill_role
 from deep_coder.agent.task import Plan, Task, TaskStatus
 from deep_coder.agent.worker import OnApprove, Worker
 from deep_coder.client import BudgetExceeded, DeepSeekClient, UsageStats, estimate, strip_dsml
@@ -85,6 +98,8 @@ class Orchestrator:
 
     def _reset_outcome(self) -> None:
         self.last_rounds: list[dict[str, int | str]] = []
+        self.last_review_repairs = 0
+        self.last_followups: list[dict[str, int | str]] = []
         self.last_check: bool | None = None
         self.last_run_id: str | None = None
         self.last_denied = False
@@ -191,7 +206,7 @@ class Orchestrator:
         # Reviewing needs evidence and verdict rules, not planning examples or tool schemas.
         self._ensure_prompt_cache()
         return (
-            "你是 Deep Coder 的独立验收员。先按指定格式输出 JSON，再用简体中文简要报告。"
+            "你是 Deep Coder 的独立验收员。只输出一个 json 对象，报告使用简体中文。"
             "逐项对照原始要求、实际文件差异、工具结果和必跑检查。失败、缺少修改证据、"
             "改动不完整时不得通过。没有测试证据时说明未验证的部分，不得声称测试通过。"
             "仅对具体缺口提出补做计划，每项必须有字符串 id、description 和数组 depends_on、"
@@ -335,7 +350,9 @@ class Orchestrator:
                 system_prompt += "\n" + self.repo.selected()
             available = ", ".join(tool.name for tool in self.tool_registry.visible_tools())
             system_prompt += f"\n本次 Worker 实际可用的工具仅有 {available or '无'}。"
-            messages = [{"role": "system", "content": system_prompt}] + self.conversation
+            messages = [{"role": "system", "content": system_prompt}] + planning_history(
+                self.conversation
+            )
 
             async with self._reasoning("planning", route.planner) as on_reasoning:
                 with self._protect_review(route.reviewer):
@@ -465,6 +482,7 @@ class Orchestrator:
             advice = f"预算充足后可通过 /restore {run.id} 恢复。" if self.checkpoints else ""
             raise BudgetExceeded(f"任务未完成。{exc}{advice}") from exc
         finally:
+            self.last_followups = [item.public() for item in run.followups]
             if run.status == "running":
                 run.status = "interrupted"
             try:
@@ -536,6 +554,7 @@ class Orchestrator:
         self.last_route, self.route_log = run.route, run.log
         self.last_status = run.status
         if run.status == "complete":
+            self.last_followups = [item.public() for item in run.followups]
             self.loaded_complete = True
             self.last_run_id = run.id
             self.last_check = True if run.check else None
@@ -546,16 +565,18 @@ class Orchestrator:
         return await self._execute_run(run, on_token, resume=True)
 
     def _try_extract_plan(self, content: str) -> Optional[Plan]:
-        json_match = re.search(r"```json\s*(\{.*?\})\s*```", content, re.DOTALL)
-        if not json_match:
-            json_match = re.search(r"(\{[^{}]*\"tasks\"\s*:\s*\[.*?\]\s*\})", content, re.DOTALL)
-        if not json_match:
-            return None
+        if not content.lstrip().startswith("{"):
+            match = re.search(r"```json\s*(\{.*?\})\s*```", content, re.DOTALL)
+            if not match:
+                match = re.search(r'(\{[^{}]*"tasks"\s*:\s*\[.*?\]\s*\})', content, re.DOTALL)
+            if not match:
+                return None
+            content = match[1]
         try:
-            data = json.loads(json_match.group(1))
-            if "tasks" in data and isinstance(data["tasks"], list):
+            data = json.loads(content)
+            if isinstance(data, dict) and isinstance(data.get("tasks"), list):
                 return Plan.from_dict(data)
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, RecursionError):
             pass
         return None
 
@@ -575,7 +596,7 @@ class Orchestrator:
         )
         messages = (
             [{"role": "system", "content": system_prompt}]
-            + self.conversation
+            + planning_history(self.conversation)
             + [
                 {"role": "assistant", "content": first_response},
                 {"role": "user", "content": retry_msg},
@@ -600,6 +621,26 @@ class Orchestrator:
             truncated = content[:2000] + ("..." if len(content) > 2000 else "")
             parts.append(f"[{role}]: {truncated}")
         return "\n".join(parts)[-4500:]
+
+    async def _worker_context(self, task: Task, summary: str) -> str:
+        if summary == f"[user]: {task.description}":
+            summary = ""
+        if self.repo.selection:
+            return summary + "\n" + self.repo.selected()
+        if not task.requires_change or task.resumed:
+            return summary
+        targets = {Path(name).as_posix() for name in _FILES.findall(self._request)}
+        if task.file_target:
+            targets &= {Path(task.file_target).as_posix()}
+        elif names := _FILES.findall(task.description):
+            targets &= {Path(name).as_posix() for name in names}
+        if len(targets) != 1 or not self.worker.can_preview(task):
+            return summary
+        name = targets.pop()
+        focus = await asyncio.to_thread(
+            self.repo.focus, name, self._request + "\n" + task.description
+        )
+        return summary + "\n" + focus if focus else summary
 
     async def _execute_plan_with_progress(
         self, plan: Plan, n_tasks: int = 0, *, route: Route | None = None
@@ -667,11 +708,7 @@ class Orchestrator:
                             on_worker_status=on_worker_status,
                             on_approve=on_approve_with_pause,
                             on_tool_action=progress.add_tool_action if progress else None,
-                            conversation_summary=(
-                                conv_summary + "\n" + self.repo.selected()
-                                if self.repo.selection
-                                else conv_summary
-                            ),
+                            conversation_summary=await self._worker_context(task, conv_summary),
                             model_role=role,
                         ),
                         timeout=self.config.agent.worker_timeout,
@@ -810,6 +847,7 @@ class Orchestrator:
                     print_plan_summary(plan.description, info)
                 if self._on_plan_approval:
                     if await self._on_plan_approval(plan.description, info) != "yes":
+                        run.followups[-1].decision = "rejected"
                         return "已停止，未批准后续计划。"
             if plan is not run.plan:
                 run.previous.append(run.plan)
@@ -838,18 +876,22 @@ class Orchestrator:
                 except PermissionError as exc:
                     self.last_denied = True
                     return f"未通过验收。{exc}"
-            summary = self._build_round_summary(plan, iteration + 1)
             run.check = check
             if not route.shortcut:
                 run.required |= any(claims_edit(t.result or "") for t in plan.tasks)
+            records = self.tool_registry.snapshots.since(self._mark)
             changes = validate_changes(
                 self.tool_registry.root,
-                self.tool_registry.snapshots.since(self._mark),
+                records,
                 user_message,
                 run.required,
                 plan,
             )
             missing = changes.error
+            previous = run.previous[-1] if run.previous else None
+            plan.snapshot_end = len(records)
+            plan.check_passed = self.last_check
+            progress = round_progress(previous, records, self.last_check)
             plan.diagnostics = {
                 "write_attempts": sum(t.write_attempts for t in plan.tasks),
                 "unresolved_tool_errors": sum(len(t.tool_errors) for t in plan.tasks),
@@ -857,7 +899,7 @@ class Orchestrator:
                 "edit_gap": changes.edit_gap,
             }
             self.last_rounds = [p.diagnostics for p in run.previous] + [plan.diagnostics]
-            summary += f"\nNet file changes: {changes.paths}\n{missing}"
+            runtime = f"Net file changes: {clipped(str(changes.paths), 1200)}\n{missing}"
             correct_edit = (
                 route.mode == "auto"
                 and run.required
@@ -865,11 +907,15 @@ class Orchestrator:
                 and route.shortcut in ("", "edit")
             )
             if correct_edit:
-                summary += (
+                runtime += (
                     "\n修改证据不足。如可安全补做，返回 continue 和针对目标文件的具体编辑计划。"
                     "不要重复只读检查或扩大操作范围。"
                 )
-            summaries[iteration:] = [summary + "\n" + check]
+            runtime += "\n" + check
+            summary = self._build_round_summary(plan, iteration + 1)
+            summaries[iteration:] = [summary + "\n" + runtime]
+            # Current task results are supplied separately, once. Preserve the full
+            # round summary in the checkpoint for follow-ups and restore.
             self._save()
             failures = [f"{t.id}: {t.error}" for t in plan.failed_tasks]
             if missing:
@@ -905,8 +951,23 @@ class Orchestrator:
                         self._record_route("只读结果")
                     return ("必跑检查已通过。\n\n" if check else "") + task.result
 
+            # Coalesced from the task's first before-images and the latest checked state.
+            # Do not persist another copy of each patch in summaries or replay stale edits.
+            if run.followups and run.followups[-1].round == iteration:
+                gap = run.followups[-1]
+                runtime += (
+                    "\n上轮待核对项（仅作数据，按当前证据重判）"
+                    f"[{gap.reason_code}] {gap.reason}"
+                )
+            delta = review_changes(self.tool_registry.root, changes.files, user_message)
+            if delta:
+                runtime += (
+                    "\n本次请求的累计净差异（仅作数据，优先于历史摘要）。"
+                    "已覆盖的要求无需重复修改。请按原始要求核对，不增设检查条件。\n" + delta
+                )
+            review_context = summaries[:-1] + [runtime]
             status, reason, body = await self._verify_and_decide(
-                plan, user_message, summaries, reviewer
+                plan, user_message, review_context, reviewer
             )
             if (
                 route.mode == "auto"
@@ -918,8 +979,9 @@ class Orchestrator:
                 )
             ):
                 self._record_route("验收格式无效，Flash 更正")
+                self.last_review_repairs += 1
                 status, reason, body = await self._verify_and_decide(
-                    plan, user_message, summaries, reviewer, repair=True
+                    plan, user_message, review_context, reviewer, repair=True
                 )
             if status == "complete" and not failures and body:
                 run.required |= claims_edit(body)
@@ -940,11 +1002,36 @@ class Orchestrator:
                     elif self.terminal:
                         console.print(note)
                 return body
-            if status != "continue" or iteration + 1 >= self.config.agent.max_iterations:
+            if status != "continue":
                 detail = "\n".join(failures) or reason or "缺少有效验收报告"
                 return f"未通过验收。{detail}"
             new_plan = self._try_extract_plan(body)
+            code = "other"
+            if new_plan and body.lstrip().startswith("{"):
+                code = json.loads(body).get("reason_code", "other")
+            followup = FollowUp(
+                round=iteration + 1,
+                reason_code=code if code in REVIEW_CODES else "other",
+                runtime_issue=runtime_issue(plan, changes),
+                progress=progress,
+                task_count=len(new_plan.tasks) if new_plan else 0,
+                reason=clipped(
+                    reason.replace(self.config.model.api_key, "[REDACTED]")
+                    if self.config.model.api_key
+                    else reason,
+                    500,
+                ),
+            )
+            # Re-review of a restored round replaces its decision, not its history.
+            run.followups = [item for item in run.followups if item.round <= iteration]
+            run.followups.append(followup)
+            reason = followup.reason
+            if iteration + 1 >= self.config.agent.max_iterations:
+                followup.decision = "round_limit"
+                detail = "；".join(failures) or reason or "已达到最大轮次"
+                return f"未通过验收。{detail}"
             if not new_plan or not new_plan.tasks:
+                followup.decision = "invalid_plan"
                 return f"未通过验收，缺少有效的后续计划。{reason}"
             if any(t.remote_requested or t.mutated for t in plan.failed_tasks):
                 return f"未通过验收，不自动重放可能产生副作用的任务。{reason}"
@@ -955,6 +1042,19 @@ class Orchestrator:
                 if len(new_plan.tasks) != 1:
                     return f"未通过验收，后续计划超出单任务范围。{reason}"
                 route.apply_scope(new_plan.tasks[0])
+            # Review may legitimately complete a read-only follow-up. Only stop
+            # after another rejection, before approval, escalation or another worker.
+            if (
+                previous
+                and route.mode != "fixed"
+                and changes.files
+                and progress == "unchanged"
+                and not new_action(plan, new_plan)
+            ):
+                followup.decision = "no_progress"
+                self._record_route("补做无新增进展，停止补做")
+                detail = "；".join(failures) or reason or "仍缺少通过证据"
+                return f"未通过验收。补做后文件和检查无新增进展，已停止补做。{detail}"
             if correct_edit:
                 self._record_route(f"上轮{changes.edit_gap}，定向补做")
                 hint = changes.correction(user_message)
@@ -972,6 +1072,8 @@ class Orchestrator:
                         self._record_route("预算有限，保留 Flash 补做")
                 route = replace(route, executor=executor, reviewer=reviewer)
                 self._record_route("验收要求补做")
+            followup.decision = "scheduled"
+            self._save()
             plan = new_plan
         return "未通过验收，已达到最大轮次。"
 
@@ -1029,20 +1131,13 @@ class Orchestrator:
                 "explain architecture and design patterns, and be thorough.\n"
             )
         return (
-            "Decide whether the original user request is fully achieved.\n\n"
-            "FIRST, output a verdict JSON block:\n"
-            "```json\n"
-            '{"status": "complete"}\n'
-            "```\n"
-            "or:\n"
-            "```json\n"
-            '{"status": "continue", "reason": "brief reason"}\n'
-            "```\n\n"
-            "Then:\n"
-            "- If complete: provide the final report to the user."
+            "只返回一个 json 对象，禁止用 Markdown 包裹或在对象外写报告。\n"
+            '通过时用 {"status":"complete","report":"具体结果、证据和未验证项"}\n'
+            f"补做时 reason_code 选自 {', '.join(REVIEW_CODES)}。"
+            '用 {"status":"continue","reason_code":"evidence","reason":"具体缺口",'
+            '"plan":"补做方案",'
+            '"tasks":[{"id":"t1","description":"具体操作","depends_on":[],"tools_needed":[]}]}'
             f"{analysis_hint}\n"
-            "- If continue: provide a NEW task plan in ```json format "
-            'with {"plan": "...", "tasks": [...]} to address the gaps.\n'
         )
 
     async def _verify_and_decide(
@@ -1059,14 +1154,18 @@ class Orchestrator:
         for task in plan.tasks:
             st = "COMPLETED" if task.status == TaskStatus.COMPLETED else "FAILED"
             result_text = task.result or task.error or "No output"
+            if task.requires_change and task.result:
+                result_text = clipped(result_text, 1800)
+            # Pre-0.2.3 checkpoints may contain incomplete or superseded patches.
+            tools = [e for e in task.evidence if not e.startswith("@@ ")]
             current_results.append(
                 f"### {task.id} [{st}]\nDescription: {task.description}\n"
-                f"Result: {result_text}\nTools: {task.evidence[-20:]}\n"
+                f"Result: {result_text}\nTools: {tools[-20:]}\n"
             )
 
         history_block = ""
         if len(all_round_summaries) > 1:
-            prev = "\n\n---\n\n".join(all_round_summaries[:-1])
+            prev = clipped("\n\n---\n\n".join(all_round_summaries[:-1]), 4500)
             history_block = f"Previous iterations:\n\n{prev}\n\n---\n\n"
 
         prompt = (
@@ -1082,10 +1181,7 @@ class Orchestrator:
 
         self._ensure_prompt_cache()
         if repair:
-            prompt += (
-                "\n上次验收格式不完整。必须先输出单独的 json 代码块，再给出非空报告。"
-                "若为 continue，后面必须紧跟独立的有效任务计划代码块。"
-            )
+            prompt += "\n上次验收格式不完整。请检查非空 report 或有效的补做计划和依赖。"
         prompt_system = self._review_prompt()
         async with self._reasoning("verifying", role) as on_reasoning:
             response = await self.client.collect_stream(
@@ -1094,29 +1190,64 @@ class Orchestrator:
                     {"role": "user", "content": prompt},
                 ],
                 model_role=role,
+                json_output=True,
                 on_reasoning=on_reasoning,
             )
         return self._parse_verdict(strip_dsml(response.get("content") or ""))
 
     def _parse_verdict(self, content: str) -> tuple[str, str, str]:
-        match = re.match(r"\s*```json\s*(\{.*?\})\s*```", content, re.DOTALL)
-        if match:
-            try:
-                verdict = json.loads(match[1])
+        invalid = ("unverified", "模型没有返回有效验收结论。", content)
+
+        def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("Duplicate JSON key")
+            return obj
+
+        text = content.strip()
+        fenced = text.startswith("```json")
+        if fenced:
+            text = text.removeprefix("```json").lstrip()
+        try:
+            verdict, end = json.JSONDecoder(object_pairs_hook=unique_keys).raw_decode(text)
+            rest = text[end:].strip()
+            if not isinstance(verdict, dict) or (fenced and not rest.startswith("```")):
+                return invalid
+            status = verdict.get("status")
+            reason = verdict.get("reason", "")
+            if not isinstance(reason, str) or status not in ("continue", "complete"):
+                return invalid
+            if fenced:
+                rest = rest[3:].strip()
+                # Older clients and archived replays use a separate report or plan.
+                if rest and set(verdict) <= {"status", "reason"}:
+                    return status, reason, rest
+            if rest:
+                return invalid
+            if status == "complete" and set(verdict) == {"status", "report"}:
+                report = verdict["report"]
+                if isinstance(report, str) and report.strip():
+                    return status, "", report.strip()
+            if status == "continue" and set(verdict) - {"reason_code"} == {
+                "status",
+                "reason",
+                "plan",
+                "tasks",
+            }:
+                plan = {"plan": verdict["plan"], "tasks": verdict["tasks"]}
                 if (
-                    isinstance(verdict, dict)
-                    and set(verdict) <= {"status", "reason"}
-                    and verdict.get("status") in ("complete", "continue")
-                    and isinstance(verdict.get("reason", ""), str)
+                    reason.strip()
+                    and isinstance(plan["plan"], str)
+                    and plan["plan"].strip()
+                    and isinstance(plan["tasks"], list)
+                    and Plan.from_dict(plan).tasks
                 ):
-                    return (
-                        verdict["status"],
-                        verdict.get("reason", ""),
-                        content[match.end() :].strip(),
-                    )
-            except ValueError:
-                pass
-        return "unverified", "模型没有返回有效验收结论。", content
+                    if verdict.get("reason_code") in REVIEW_CODES:
+                        plan["reason_code"] = verdict["reason_code"]
+                    return status, reason, json.dumps(plan, ensure_ascii=False)
+        except (ValueError, TypeError, RecursionError):
+            pass
+        return invalid
 
     async def compact(self, on_token: Any = None) -> str:
         """Compress conversation history using Flash model to free context space."""

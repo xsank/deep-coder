@@ -70,7 +70,7 @@ class SlashCompleter(Completer):
         ("/cost", "查看用量和费用"),
         ("/compact", "压缩历史对话"),
         ("/diff", "查看文件改动"),
-        ("/context", "选择文件或行范围"),
+        ("/context", "选择文件、行范围或符号"),
         ("/checkpoints", "列出工作区任务检查点"),
         ("/restore", "恢复任务 [ID]"),
         ("/rollback", "回滚任务文件变更 [ID]"),

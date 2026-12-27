@@ -314,6 +314,7 @@ class DeepSeekClient:
         stream: bool,
         temperature: Optional[float],
         max_tokens: Optional[int],
+        json_output: bool = False,
     ) -> AsyncIterator[tuple[Any, bool]]:
         if not self.config.has_api_key:
             self.usage.check_budget()
@@ -330,6 +331,8 @@ class DeepSeekClient:
         }
         if stream:
             kwargs["stream_options"] = {"include_usage": True}
+        if json_output:
+            kwargs["response_format"] = {"type": "json_object"}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
@@ -349,11 +352,12 @@ class DeepSeekClient:
         tools: Optional[list[dict[str, Any]]] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        *,
+        json_output: bool = False,
     ) -> AsyncIterator[ChatCompletionChunk]:
-        async with self._request(messages, model_role, tools, True, temperature, max_tokens) as (
-            response,
-            capped,
-        ):
+        async with self._request(
+            messages, model_role, tools, True, temperature, max_tokens, json_output
+        ) as (response, capped):
             clipped = False
             async for chunk in response:
                 if capped and chunk.choices:
@@ -436,6 +440,8 @@ class DeepSeekClient:
         tools: Optional[list[dict[str, Any]]] = None,
         on_token: Optional[Any] = None,
         on_reasoning: Optional[Any] = None,
+        *,
+        json_output: bool = False,
     ) -> dict[str, Any]:
         """Stream a response and collect the full result, calling on_token for each text delta."""
         content_parts: list[str] = []
@@ -447,7 +453,9 @@ class DeepSeekClient:
 
         truncated = finished = False
         try:
-            async with aclosing(self.chat_stream(messages, model_role, tools)) as stream:
+            options = {"json_output": True} if json_output else {}
+            chunks = self.chat_stream(messages, model_role, tools, **options)
+            async with aclosing(chunks) as stream:
                 async for chunk in stream:
                     if hasattr(chunk, "usage") and chunk.usage:
                         hits = cache_hits(chunk.usage)

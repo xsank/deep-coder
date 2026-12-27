@@ -1,5 +1,8 @@
 include CHANGELOG.md
+recursive-include doc *.md
+include plugins/vscode/README.md
 include benchmarks/compare.py
+include benchmarks/context_size.py
 include benchmarks/batch.py
 include benchmarks/patches.py
 include scripts/benchmark_report.py
@@ -12,3 +15,9 @@ include benchmarks/results/0.2.1-budget.json
 include benchmarks/RESULTS-0.2.2-acceptance.md
 include benchmarks/results/0.2.2-acceptance.json
 include benchmarks/results/0.2.2-p0.json
+include benchmarks/RESULTS-0.2.3-acceptance.md
+include benchmarks/results/0.2.3-acceptance.json
+include benchmarks/results/0.2.3-dag.json
+include benchmarks/RESULTS-0.2.3-review.md
+include benchmarks/results/0.2.3-review.json
+include benchmarks/results/0.2.3-review-dag.json

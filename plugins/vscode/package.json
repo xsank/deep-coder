@@ -2,7 +2,7 @@
   "name": "deep-coder",
   "displayName": "Deep Coder",
   "description": "基于 DeepSeek 的中文编程助手，支持计划审批、并行执行与人民币用量估算",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "xsank",
   "license": "AGPL-3.0",
   "engines": {

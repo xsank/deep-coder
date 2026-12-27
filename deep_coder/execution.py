@@ -128,6 +128,7 @@ async def run_task(args, cfg):
         duration_seconds=row["seconds"],
         cost_cny=row["cost_cny"],
         checkpoint_id=agent.last_run_id,
+        followups=agent.last_followups,
         cached=agent.loaded_complete,
         message=text,
         changes=changes(registry),

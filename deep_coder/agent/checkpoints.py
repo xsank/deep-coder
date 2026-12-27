@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from deep_coder.agent.acceptance import FollowUp
 from deep_coder.agent.routing import Route
 from deep_coder.agent.task import Plan, TaskStatus
 from deep_coder.models import ModelRole
@@ -31,6 +32,7 @@ class Run:
     status: str = "running"
     required: bool = False
     summaries: list[str] = field(default_factory=list)
+    followups: list[FollowUp] = field(default_factory=list)
     previous: list[Plan] = field(default_factory=list)
     conversation: list[dict[str, Any]] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
@@ -86,6 +88,14 @@ class Run:
 def _plan(raw: dict[str, Any]) -> Plan:
     plan = Plan.from_dict({"plan": raw["description"], "tasks": raw["tasks"]})
     plan.diagnostics = raw.get("diagnostics", {})
+    plan.snapshot_end = raw.get("snapshot_end")
+    plan.check_passed = raw.get("check_passed")
+    if plan.snapshot_end is not None and (
+        type(plan.snapshot_end) is not int or plan.snapshot_end < 0
+    ):
+        raise ValueError("无效快照位置")
+    if plan.check_passed is not None and not isinstance(plan.check_passed, bool):
+        raise ValueError("无效检查状态")
     for t, saved in zip(plan.tasks, raw["tasks"]):
         t.write_attempts = saved.get("write_attempts", 0)
         for key in (
@@ -174,6 +184,7 @@ class Checkpoints:
                 raise ValueError("检查点 ID 不匹配")
             plan = raw["plan"] = _plan(raw["plan"])
             raw["previous"] = [_plan(p) for p in raw["previous"]]
+            raw["followups"] = [FollowUp(**item) for item in raw.get("followups", [])]
             route = raw["route"]
             for role in ("planner", "executor", "reviewer"):
                 route[role] = ModelRole(route[role])

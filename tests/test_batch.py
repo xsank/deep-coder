@@ -120,6 +120,11 @@ def test_bad_grade_recovered_without_inference(tmp_path, run, monkeypatch):
 def test_regrade_is_independent_and_rejects_tamper(tmp_path, run, monkeypatch):
     r = run("--run-id", "abc", "--variants", "auto", "--cases", "rename")
     assert r["summary"]["auto"]["passed"] == 1
+    assert r["summary"]["auto"]["first_round_completion_rate"] == 1
+    assert r["summary"]["auto"]["review_repairs"] == 0
+    assert r["trials"][0]["followups"] == []
+    assert r["summary"]["auto"]["followup_reasons"] == {}
+    assert r["summary"]["auto"]["no_progress_stops"] == 0
     assert r["trials"][0]["rounds"] == [
         {"write_attempts": 2, "unresolved_tool_errors": 0, "net_files": 2, "edit_gap": ""}
     ]
