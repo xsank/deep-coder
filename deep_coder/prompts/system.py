@@ -25,7 +25,7 @@ def _find_coder_md(cwd: str | None) -> str | None:
     current = Path(cwd)
     for parent in [current, *current.parents]:
         candidate = parent / "CODER.md"
-        if candidate.is_file():
+        if candidate.is_file() and not candidate.is_symlink():
             try:
                 content = candidate.read_text(encoding="utf-8", errors="replace")
                 if len(content) > MAX_CODER_MD_CHARS:

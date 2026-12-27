@@ -29,6 +29,7 @@ def server():
             flash_prompt_tokens=200,
             flash_completion_tokens=100,
         )
+        mock_client.usage.summary.return_value = "Pro: 150 tokens · Flash: 250 tokens"
         mock_client_cls.return_value = mock_client
 
         mock_orch = MagicMock()

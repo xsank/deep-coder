@@ -5,7 +5,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-wheel:
@@ -17,8 +17,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install build tools
-        run: pip install build
+      - run: pip install build -e ".[dev]"
+      - run: python scripts/check_version.py "$GITHUB_REF_NAME" --notes release-notes.md
+      - run: make check
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
 
       - name: Build wheel and sdist
         run: python -m build
@@ -27,11 +34,28 @@ jobs:
         with:
           name: dist-wheel
           path: dist/
+          if-no-files-found: error
+
+  build-vsix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: make vscode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-vsix
+          path: plugins/vscode/*.vsix
+          if-no-files-found: error
 
   build-binary:
     strategy:
       matrix:
         include:
+          - os: ubuntu-latest
+            platform: linux
           - os: macos-latest
             platform: macos
           - os: windows-latest
@@ -57,11 +81,11 @@ jobs:
           VERSION=${GITHUB_REF#refs/tags/v}
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Package binary (macOS)
-        if: matrix.platform == 'macos'
+      - name: Package binary (Linux and macOS)
+        if: matrix.platform != 'windows'
         run: |
           cd dist
-          tar czf deep-coder-${{ steps.version.outputs.version }}-macos-$(uname -m).tar.gz deep-coder
+          tar czf deep-coder-${{ steps.version.outputs.version }}-${{ matrix.platform }}-$(uname -m).tar.gz deep-coder
           rm deep-coder
 
       - name: Package binary (Windows)
@@ -76,9 +100,12 @@ jobs:
         with:
           name: dist-${{ matrix.platform }}
           path: dist/
+          if-no-files-found: error
 
   publish:
-    needs: [build-wheel, build-binary]
+    permissions:
+      contents: write
+    needs: [build-wheel, build-binary, build-vsix]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -88,21 +115,31 @@ jobs:
       - name: Collect release files
         run: |
           mkdir -p release
-          cp all-artifacts/dist-wheel/* release/ || true
-          cp all-artifacts/dist-macos/* release/ || true
-          cp all-artifacts/dist-windows/* release/ || true
+          cp all-artifacts/dist-*/* release/
+          (cd release && sha256sum * > SHA256SUMS)
           ls -la release/
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release/*
-          generate_release_notes: true
+          name: Deep Coder ${{ github.ref_name }}
+          body_path: all-artifacts/release-notes/release-notes.md
+          fail_on_unmatched_files: true
 
+  publish-pypi:
+    needs: publish
+    if: ${{ !contains(github.ref, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-wheel
+          path: dist/
       - name: Publish to PyPI
-        if: ${{ !contains(github.ref, '-') }}
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: all-artifacts/dist-wheel/
           password: ${{ secrets.PYPI_API_TOKEN }}
           skip-existing: true

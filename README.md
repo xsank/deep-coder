@@ -1,282 +1,189 @@
 # Deep Coder
 
 [![CI](https://github.com/xsank/deep-coder/actions/workflows/ci.yml/badge.svg)](https://github.com/xsank/deep-coder/actions/workflows/ci.yml)
-[![PyPI version](https://img.shields.io/pypi/v/deep-coder-cli)](https://pypi.org/project/deep-coder-cli/)
-[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://pypi.org/project/deep-coder-cli/)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-![Coverage](assets/coverage-badge.svg)
+[![PyPI](https://img.shields.io/pypi/v/deep-coder-cli)](https://pypi.org/project/deep-coder-cli/)
+![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
+![Coverage](https://raw.githubusercontent.com/xsank/deep-coder/v0.2.0/assets/coverage-badge.svg)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](https://github.com/xsank/deep-coder/blob/v0.2.0/LICENSE)
 
-The most cost-effective code assistant tool based on DeepSeek V4.
+Deep Coder 是一款面向中文开发者的终端编程助手，提供配套的 [VS Code 插件](https://github.com/xsank/deep-coder/blob/v0.2.0/plugins/vscode/README.md)。输入一个任务，查看计划，逐项确认文件修改和命令，再检查差异与验收结果。
 
-## Architecture
+默认直连 `https://api.deepseek.com`。根据本地规则判断任务复杂度，自动选择 `deepseek-flash` 或 `deepseek-v4-pro`。Python 依赖 `openai` 负责兼容协议通信，无需 OpenAI 账号或海外模型。默认关闭联网搜索、抓取和文件上传。运行模型仍需要网络和 DeepSeek API Key。
 
-Deep Coder uses a **two-tier agent architecture** with **DAG-based task scheduling** and a **verification loop** for optimal cost-performance balance:
+## 安装或升级到 0.2.0
 
-```
-                  User Input
-                      │
-                      ▼
-          ┌───────────────────────┐
-          │ Orchestrator (V4 Pro) │  Plan generation (JSON Task DAG)
-          │  "Think"              │  ↓ Each task declares dependencies
-          └───────────┬───────────┘
-                      │ Plan (Task DAG)
-                      ▼
-          ┌───────────────────────┐
-          │   Execution Engine    │  Pick ready tasks (all deps met)
-          │   (asyncio gather)    │  Launch up to max_workers in parallel
-          └──┬───────┬───────┬────┘
-             │       │       │
-     ┌───────┴┐ ┌────┴───┐ ┌─┴──────┐
-     │Worker  │ │Worker  │ │Worker  │  Parallel execution (V4 Flash)
-     │Task A  │ │Task B  │ │Task C  │  Each has tool access & retry
-     └───────┬┘ └────┬───┘ └────────┘
-             │       │
-        ┌────┴───────┴────┐
-        │   Task D        │  Depends on A + B → starts after both done
-        └────────┬────────┘
-                 │
-                 ▼
-     ┌─────────────────────────┐
-     │ Orchestrator (V4 Pro)   │  VERIFICATION
-     │  "Verify"               │  JSON verdict: "complete" or "continue"
-     └───────────┬─────────────┘
-                 │
-       ┌─────────┴─────────┐
-       ▼                   ▼
-   "complete"          "continue"
-       │                   │
-       ▼                   ▼
-   Final report    Generate new plan
-   to user         (replan & re-execute)
-                   loop continues
-```
+[GitHub 下载与校验文件](https://github.com/xsank/deep-coder/releases/tag/v0.2.0) · [PyPI](https://pypi.org/project/deep-coder-cli/0.2.0/) · [更新日志](https://github.com/xsank/deep-coder/blob/v0.2.0/CHANGELOG.md)
 
-### Task DAG with Maximal Parallelism
-
-The **Orchestrator** (Pro model) decomposes the user's request into a JSON plan where each task declares:
-
-- `id` — Unique identifier
-- `description` — Instructions for the Worker
-- `depends_on` — List of task IDs that must complete first
-
-The **Execution Engine** uses topological ordering: it continuously picks **ready tasks** (all dependencies satisfied) and launches them concurrently via `asyncio.gather`, up to `max_workers` (default: 5). Tasks with no dependencies run immediately in parallel; dependent tasks start as soon as their prerequisites finish. This maximizes parallelism while respecting ordering constraints.
-
-### Verification Loop
-
-After all tasks in the current plan complete, the **Orchestrator** re-engages to:
-
-1. **Analyze** all task results and the original request
-2. **Issue a JSON verdict** — either `"complete"` (goal achieved) or `"continue"` (needs changes)
-3. **On "continue"** — Generate a new plan (with new Task DAG) addressing what's missing
-4. **Loop** — The new plan feeds back into the Execution Engine, and the cycle repeats
-
-This creates a **closed verification loop**: `Plan → Execute → Verify → Replan → Execute → ... → Complete`. The loop terminates only when the Orchestrator judges the goal fully satisfied, ensuring correctness without manual intervention.
-
-### Cost-Performance Strategy
-
-- **DeepSeek V4 Pro** — Used only for planning (brainstorming decomposition) and verification (quality gate). These are the "thinking" steps.
-- **DeepSeek V4 Flash** — Used for all actual tool execution (reading files, editing code, running shell commands). These are the "doing" steps, run in parallel.
-- **Automatic retry** — Failed tasks are retried once before reporting failure to the Orchestrator.
-
-## Installation
+**推荐使用 Python 3.10 或更高版本**。在虚拟环境中执行以下命令，已有安装时可直接升级。
 
 ```bash
-pip install -e .
+python -m pip install --upgrade "deep-coder-cli==0.2.0"
+deep-coder --version
 ```
 
-## Quick Start
+使用国内镜像时可在安装命令末尾加上 `-i https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple`。若镜像尚未同步，可从发布页下载 `deep_coder_cli-0.2.0-py3-none-any.whl`，用 `python -m pip install --upgrade ./deep_coder_cli-0.2.0-py3-none-any.whl` 安装。从源码安装可在项目根目录执行 `python -m pip install .`。
 
-1. Set your API key:
+**独立程序**无需安装 Python。根据系统和 CPU 架构从发布页选择 Linux 或 macOS 的 `.tar.gz`、Windows 的 `.zip`。用同页的 `SHA256SUMS` 核对下载文件，解压后将可执行程序放到 `PATH` 中。以 Linux x86_64 为例，在下载目录运行以下命令。
 
 ```bash
-# Environment variable
-export DEEPSEEK_API_KEY="your-api-key-here"
-
-# Or project-local config (auto-gitignored)
-mkdir -p .deep-coder
-cat > .deep-coder/config.toml << 'EOF'
-[model]
-api_key = "your-api-key-here"
-EOF
+grep '  deep-coder-0.2.0-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
+tar -xzf deep-coder-0.2.0-linux-x86_64.tar.gz
+./deep-coder --version
 ```
 
-2. Run:
+**从 0.1.0 升级**时，请同步更新 CLI 与 [VS Code 插件 0.2.0](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，关闭旧服务并重载 VS Code 窗口。项目配置中的服务地址、模型、预算及验收命令请迁移至 `~/.deep-coder/config.toml`。新版本默认自动选择模型，联网检索和文档上传仍需单独开启。
+
+## 配置 DeepSeek
+
+从 [DeepSeek 开放平台](https://platform.deepseek.com/) 获取 API Key。以下 Bash 命令在当前终端静默读取密钥。
 
 ```bash
+read -rs -p 'DeepSeek API Key > ' DEEPSEEK_API_KEY
+export DEEPSEEK_API_KEY
+deep-coder --doctor
 deep-coder
 ```
 
-## Skills
+`--doctor` 只检查本地配置，退出码 0 表示有密钥，1 表示缺少密钥。它不会发送请求或验证余额。也可把密钥放在用户目录下的 `~/.deep-coder/config.toml` 中，注意限制文件权限。请勿把密钥提交到项目。
 
-Purpose-built developer workflow commands — type the slash command instead of verbose prompts.
+## 首次使用
 
-| Command | Description |
+在可信任的 Git 仓库根目录打开终端，运行 `deep-coder`，然后输入任务。例如：
+
+```text
+先阅读登录模块和现有测试，修复用户名首尾空格导致的登录失败，补充回归测试。
+```
+
+1. 查看计划与任务依赖。输入 `y` 同意、`e` 提出修改意见、`n` 拒绝，回车默认拒绝。后续计划需要再次同意。
+2. 确认每次写入或命令的参数。只有明确同意才执行。拒绝会停止对应任务，已完成的修改继续保留。
+3. 检查验收结果。未设置独立验收命令时，系统会标明模型复核的局限。用 `/diff` 和 `git diff` 检查修改，用 `/test` 补跑测试。
+4. `Ctrl+C` 中断生成，在提示符下连按两次退出。`Esc` 后按回车插入换行。
+
+| 常用命令 | 功能 |
 |---|---|
-| `/review [file\|staged]` | AI code review for staged changes or a specific file |
-| `/commit [hint]` | Generate smart commit message and commit |
-| `/test [command]` | Run tests (auto-detect framework) and analyze failures |
-| `/fix <error>` | Analyze error message / traceback and fix root cause |
-| `/think <question>` | Deep reasoning for architecture and design questions |
-| `/pr [base]` | Generate PR title and description from branch diff |
-| `/explain [file:lines]` | Explain code, file, or project overview |
+| `/review [文件或 staged]`、`/explain [文件:行号]` | 审查改动、解释代码 |
+| `/test [命令]`、`/fix <报错>`、`/think <问题>` | 运行测试、修复错误、讨论方案 |
+| `/commit [提示]`、`/pr [基础分支]` | 确认后提交暂存内容、生成 PR 文案 |
+| `/mode`、`/mode economy` | 查看模式，或在当前会话切换模式 |
+| `/cost`、`/model`、`/config` | 查看人民币费用估算、最近一次任务用到的模型和生效配置 |
+| `/diff`、`/undo`、`/init` | 查看文件工具累计差异、逐次撤销、生成 CODER.md |
+| `/save [名称]`、`/resume [名称]`、`/compact`、`/clear` | 保存、恢复、压缩对话，或清空对话和撤销记录 |
+| `/remember <内容>`、`/memory` | 保存和管理记忆 |
+| `! git status`、`/help`、`/exit` | 直接执行命令、帮助、退出 |
 
-## Session Commands
+## 自适应模型路由
 
-| Command | Description |
-|---|---|
-| `/clear` | Clear conversation history and file snapshots |
-| `/compact` | Compress conversation history to free context space |
-| `/cost` | Show token usage and estimated cost |
-| `/save [name]` | Save current session for later |
-| `/resume [name]` | Resume a saved session (no arg = list sessions) |
+直接启动 `deep-coder` 即使用 `auto`。分类采用本地规则，按请求选择模型，不额外调用分类模型。
 
-## Code Commands
-
-| Command | Description |
-|---|---|
-| `/diff` | Show all file changes made in this session |
-| `/undo` | Revert the last file modification |
-| `/init` | Scan project and generate CODER.md |
-
-## Settings
-
-| Command | Description |
-|---|---|
-| `/config` | Show current configuration |
-| `/model` | Show model information |
-
-## Shell Integration
-
-Run shell commands inline without leaving Deep Coder:
-
-```
-! git status
-! ls -la
-! pytest tests/
-```
-
-Interactive programs (vim, nano, less, ssh, etc.) are automatically detected and given full terminal control — edit files in vim and return seamlessly to the Deep Coder prompt.
-
-## Interrupt Handling
-
-- **Ctrl+C during a task** — Gracefully cancels the current operation
-- **Ctrl+C at the prompt** — Shows "Press Ctrl+C again to exit"
-- **Ctrl+C twice** — Exits cleanly, no tracebacks
-
-## Inline Diff Display
-
-When the agent edits files, changes are shown as Claude-style inline diffs with syntax highlighting:
-
-```
-⏺ Update(deep_coder/cli.py)
-  ⎿  Added 3 lines, Removed 1 line
-        5   import sys
-        6 - from typing import Any
-        6 + import json
-        7 + from typing import Any, Optional
-        8
-```
-
-## Available Tools
-
-The agent workers have access to these tools:
-
-| Tool | Description |
-|---|---|
-| `read_file` | Read file contents with line numbers |
-| `write_file` | Create or overwrite files |
-| `edit_file` | Search-and-replace edits |
-| `list_files` | List directory contents with glob patterns |
-| `grep_files` | Regex search across files |
-| `glob_files` | Find files by pattern |
-| `exec_shell` | Execute shell commands |
-| `git_status` | Show git working tree status |
-| `git_diff` | Show git diffs |
-| `git_log` | Show git commit history |
-| `git_commit` | Create git commits |
-
-## VS code plugins
-
-```shell
-  cd plugins/vscode
-  npm install && npm run compile
-  npx @vscode/vsce package
-  npx @vscode/vsce publish
-```
-
-## Configuration
-
-Configuration is loaded in priority order (later overrides earlier):
-
-1. **Global config**: `~/.deep-coder/config.toml`
-2. **Project-local config**: `.deep-coder/config.toml` (gitignored)
-3. **Environment variables**
-
-Example `config.toml`:
-
-```toml
-[model]
-pro_model = "deepseek-v4-pro"
-flash_model = "deepseek-v4-flash"
-base_url = "https://api.deepseek.com"
-api_key = ""
-max_tokens = 8192
-temperature = 0.0
-
-[agent]
-max_workers = 5
-worker_timeout = 120
-```
-
-| Environment Variable | Description |
-|---|---|
-| `DEEPSEEK_API_KEY` | Your DeepSeek API key |
-| `DEEPSEEK_BASE_URL` | API base URL |
-| `DEEPSEEK_PRO_MODEL` | Pro model ID |
-| `DEEPSEEK_FLASH_MODEL` | Flash model ID |
-
-## Project Structure
-
-```
-deep_coder/
-├── cli.py                # REPL, command dispatch, shell integration
-├── config.py             # Configuration management
-├── client.py             # DeepSeek API client (OpenAI-compatible)
-├── models.py             # Model definitions and registry
-├── display.py            # Rich terminal output, diffs, spinners
-├── agent/
-│   ├── orchestrator.py   # Pro model: planning & verification
-│   ├── worker.py         # Flash model: subtask execution
-│   └── task.py           # Task data model
-├── tools/
-│   ├── base.py           # Tool base class, registry, snapshot tracker
-│   ├── file_ops.py       # File operation tools
-│   ├── shell.py          # Shell execution tool
-│   ├── search.py         # Search tools (grep, glob)
-│   └── git.py            # Git integration tools
-├── skills/
-│   ├── base.py           # Skill ABC and SkillContext
-│   ├── review.py         # /review — AI code review
-│   ├── commit.py         # /commit — smart commit messages
-│   ├── test_skill.py     # /test — run & analyze tests
-│   ├── fix.py            # /fix — error diagnosis & fix
-│   ├── think.py          # /think — deep reasoning
-│   ├── pr.py             # /pr — PR description generation
-│   └── explain.py        # /explain — code explanation
-└── prompts/
-    ├── system.py         # Prompt template management
-    ├── orchestrator.txt  # Orchestrator system prompt
-    └── worker.txt        # Worker system prompt
-```
-
-## Development
+| 模式 | 适用情况 | 规划、执行和复核 |
+|---|---|---|
+| `auto` | 日常开发 | 普通任务用 Flash。登录、权限、迁移、架构、重构等任务用 Pro 规划和复核，Flash 执行。 |
+| `economy` | 控制费用 | 只用 Flash，包括重试和复核。仍可使用本地生成的简单计划。 |
+| `quality` | 优先保证复杂编程任务的质量 | 使用 Pro 规划、执行和复核。简短问候、历史压缩、提交信息、记忆分类及文档问答等辅助调用仍用 Flash。 |
 
 ```bash
-pip install -e ".[dev]"
-pytest
+deep-coder --mode economy
 ```
 
-## License
+在终端或 VS Code 聊天框输入 `/mode quality` 切换到质量优先，输入 `/mode auto` 恢复自动选择。`/model` 显示当前配置和最近一次任务的模型选择，`/cost` 显示累计费用。VS Code 侧栏底部可悬停查看完整路径。断开连接会恢复服务启动时的模式。
 
-AGPL-3.0
+- 明确的只读查询、单次搜索、OCR 和单文件定向修改可由本地直接生成待审批计划。例如“把 src/app.py 的超时改为 30”。单文件修改只允许读取和编辑目标文件。只读任务需要工具成功返回。修改任务必须有真实差异，且配置的 `verify_command` 成功后才可省略模型复核。请确保该命令覆盖目标行为。
+- `auto` 下，计划无效、可安全重试的执行失败、验收格式异常、必跑检查失败或验收要求补做时，相关阶段可以升级到 Pro。计划达到五项任务或执行中发现敏感操作也会加强复核。检查失败会阻止报完成。已经尝试写入、发起外部请求或遇到拒绝的失败任务不会自动重放。
+- 路由可能误判。涉及关键操作时可提前切换到 `quality`。路由模式与 `approval_policy` 分开设置，切换不改变审批、工具开关和会话软预算。`/search`、`/ocr` 等直接命令按各自接口执行，外部工具费用另计。
+
+## DeepSeek 搜索、文件解析与 OCR
+
+在可信项目根目录执行 `deep-coder --web --documents`，为本次会话开启两组工具。可只传其中一个参数。VS Code 自动启动服务时读取用户配置。若希望每次都启用，在 `~/.deep-coder/config.toml` 的第一个分节之前添加或修改以下两行，重启服务。
+
+```toml
+web_allowed = true
+documents_allowed = true
+```
+
+可以直接描述任务，例如“从 docs/error.png 识别报错，在官方文档中搜索原因，检查项目相关代码并给出修复方案”。Agent 将根据已授权的工具制订计划。只需单独查询时，CLI 和 VS Code 支持以下命令，结果直接显示，不写入模型对话历史。
+
+| 命令示例 | 用途 |
+|---|---|
+| `/search asyncio TaskGroup site:docs.python.org lang:zh` | 搜索公开网页，显示来源链接与摘要 |
+| `/images 流程图 箭头样式` | 以文搜图，返回图片和来源页链接 |
+| `/images https://example.org/diagram.png` | 以公开图片网址搜图 |
+| `/fetch https://api-docs.deepseek.com/zh-cn/quick_start/pricing/` | 读取网页正文 |
+| `/ocr docs/error.png` | 逐页识别报错截图或扫描件，保留原文和布局标记 |
+| `/parse docs/spec.pdf -- 接口超时几秒？列出依据。` | 根据文档回答问题，省略 ` -- 问题` 时提取要点 |
+| `/parse --layout docs/方案 v2.pptx -- 解释图中的调用关系` | 解析图表与文字，文件名可包含空格 |
+
+- 搜索与抓取把查询或网址发给配置的服务。文件工具会上传**完整文件**，仅接受工作区中的普通文件。默认每次请求均需确认，只有 `approval_policy = "auto"` 会跳过工具确认。不要提交密钥、私有网址或包含敏感数据的截图。
+- [OCR](https://api-docs.deepseek.com/zh-cn/guides/ocr/) 支持 PDF、DOC(X)、PPT(X)、PNG、JPEG、WebP、GIF、BMP、TIFF，单文件不超过 100 MiB 和 1000 页。它不存入 Files API。直接 `/ocr` 不需要对话模型，Agent 调用后会将识别内容交给模型继续处理。展示最多 50000 字符，内容被截断时会提示。
+- [文件解析](https://api-docs.deepseek.com/zh-cn/guides/document_parsing/) 支持上述文件。默认提取文字，`--layout` 将图文一起交给 Flash。XLS(X)、EPUB、MOBI、TXT、MD、CSV、JSON 自动按 `user_data` 上传，最大 32 MiB。普通源码优先使用本地读取工具。
+- 文件问答通过 [Files API](https://api-docs.deepseek.com/zh-cn/guides/files_api/) 创建临时文件，申请一小时过期。得到文件标识后，即使问答失败或取消也会尝试删除。网络中断时请检查平台，服务端可能继续完成解析并计费。较大文档建议将 `[agent]` 下的 `worker_timeout` 调至 360 秒，或使用直接命令。
+- [计费](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)按独立工具接口估算。[Search](https://api-docs.deepseek.com/zh-cn/guides/search/) 有结果、[Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/) 有正文时各 ¥0.005/次。OCR 按返回页数、解析按本地估算页数计算，每页 ¥0.0015。`user_data` 免解析费，文档问答另计 Flash 用量。`/cost` 单列无法计页的文件，不把未知费用加到总额。启用预算时，无法预估页数的文档按 1000 页预留额度。
+
+## 配置与迁移
+
+下面是用户级配置示例。顶层开关放在 TOML 的第一个分节之前。
+
+```toml
+shell_allowed = true
+web_allowed = false
+documents_allowed = false
+approval_policy = "on-request"
+
+[model]
+base_url = "https://api.deepseek.com"
+pro_model = "deepseek-v4-pro"
+flash_model = "deepseek-flash"
+max_tokens = 16384
+# api_key = "仅写在本机，优先使用环境变量"
+
+[agent]
+routing_mode = "auto"
+max_workers = 5
+worker_timeout = 120
+max_iterations = 3
+auto_approve_reads = true
+verify_command = ""
+budget_cny = 0
+off_peak_dates = []
+```
+
+- 路由优先级从高到低为会话内 `/mode`、启动参数 `--mode`、环境变量 `DEEP_CODER_MODE` 和用户配置 `[agent].routing_mode`。项目配置无法切换路由模式。
+- 默认审批策略 `on-request` 自动放行普通只读工具。`always` 和兼容值 `none` 要求逐项确认。`auto` 自动放行已启用的工具，仅适用于受控环境。交互式计划审批仍保留。
+- `shell_allowed = false` 禁用模型 Shell 工具、`!`、`/test` 和独立验收命令。Git 工具独立存在。模型调用 `git_commit` 并设置 `all=true` 时只暂存当前目录已跟踪的修改。提交会包含索引中已有的暂存内容。`web_allowed = true` 开启 [DeepSeek 搜索](https://api-docs.deepseek.com/zh-cn/api/search/) 和[抓取](https://api-docs.deepseek.com/zh-cn/api/fetch/)，查询或网址会发送给配置的服务。
+- 例如可设置 `verify_command = "python -m pytest -q"`。对每轮执行成功的计划单独运行，包含分析任务。请按当前仓库选择命令。命令被拒、失败或缺少退出码时不能通过验收。
+- 项目级 `.deep-coder/config.toml` 可配置并发、超时、迭代次数、上下文及部分模型参数，兼容旧的项目密钥。它不能更换服务地址、模型、预算、验收命令或放宽用户权限。旧项目中的这些设置请迁移到用户级配置。
+- 环境变量 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_PRO_MODEL`、`DEEPSEEK_FLASH_MODEL` 最后生效。自定义地址会收到 API Key、对话和相关代码，务必确认其可信。
+- `budget_cny` 为单会话软预算，0 表示关闭。达到阈值后拦截新请求，已发出的并发调用可能超出预算。`/clear` 不重置费用。优先使用 API 返回的用量，流式响应缺失用量时按内容估算。自定义未知模型单列未计价，启用预算时阻止未知模型调用。
+- [人民币费率](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)按 2026-12-27 的官方文档实现。按请求记账时的北京时间计算，工作日 09–12 时和 14–18 时为峰时，其余时间半价。额外的法定节假日通过 `off_peak_dates` 配置，例如 `["2027-01-01"]`。命中缓存单独计价，工具费用见上节。中断、计费时点和价格变化可能造成偏差，以平台账单为准。
+
+## 执行边界
+
+- 模型会收到目录概况、Git 状态、近期提交、CODER.md、记忆和工具结果。请在可信仓库使用，先检查敏感内容。原生文件工具将路径限制在启动目录，排除常见密钥文件和配置目录。该过滤不覆盖全部秘密，也不限制 Git 差异、用户提供的文本或 Shell 内部行为。
+- 文件和命令等修改操作串行分派。Shell 按当前系统用户权限执行，可访问工作区以外的资源和网络。审批和路径校验无法替代操作系统沙箱。处理不可信代码时请使用独立容器或虚拟机。
+- `/undo` 记录成功的普通 UTF-8 文件工具操作，检测到外部变动时拒绝覆盖。Shell、Git、目录和外部进程造成的变化不在撤销范围内。会话存档只保留对话，无法恢复执行中的任务和撤销栈。
+- 依赖图会检查重复 ID、缺失依赖和环。就绪任务按空闲槽位启动。失败且尚未尝试修改的任务可重试一次。上游失败会阻断下游，拒绝的操作不自动重放。单次 Worker 超时包含工具和审批等待。验收失败可请求新计划，默认最多三轮。
+
+## 开发与评测
+
+```bash
+python -m pip install -e ".[dev,build]"
+make check
+make coverage
+python benchmarks/compare.py > replay.json
+python -m build
+make vscode
+```
+
+`make vscode` 使用 Node.js 20 和 npm，生成包含运行依赖的 VSIX。包锁保留版本和完整性摘要，使用本机 npm 源。`make check` 会校验 Python 与插件版本，并执行离线回放。在 Linux 上还会通过伪终端测试计划确认、写文件和运行测试。
+
+以下命令需要 DeepSeek 官方 API Key，会产生费用，可从用户配置或环境变量读取。第一条发送公开查询和脚本生成的单页 PDF，检查真实工具响应与清理。第二条对比模型策略，每次试验独立计算软预算。
+
+```bash
+python scripts/smoke_deepseek.py --live
+python benchmarks/compare.py --live --variants auto parallel flash --repeat 1 --budget 0.08 > results.json
+```
+
+`--variants` 可选择 `auto` 自适应、`parallel` 原默认策略（Pro 规划与复核、Flash 执行，最多五个 Worker）、`mixed` 混合单 Worker、`flash` 全 Flash 单 Worker 和 `pro` 全 Pro 单 Worker。省略时运行全部五组。固定对照组不开启本地快速计划和自动升级。示例调用共 9 次试验，`--budget` 是单次试验软预算，已经发出的请求可能超出阈值。
+
+每轮包含单文件修复、跨文件重命名、独立多文件修改。使用临时目录与文件工具，检查预期文件集合和 Python 语法树，不执行生成的代码。输出错误数、通过率、已通过但未报告完成次数、误报完成次数、P50/P95 和包含失败费用的每成功任务成本。`passed` 表示文件集合和语法树正确，`reported` 表示 Agent 报告完成，`completed` 同时满足两项。`cny_per_completed` 将该策略所有试验的总费用除以 `completed`，分母为零时返回 `null`。每次试验的 `route` 记录各阶段的模型。默认回放只验证软件流程。三个受控样例不足以推断真实项目的成功率或成本优势。
+
+[版本说明](https://github.com/xsank/deep-coder/blob/v0.2.0/CHANGELOG.md) · [AGPL-3.0](https://github.com/xsank/deep-coder/blob/v0.2.0/LICENSE)

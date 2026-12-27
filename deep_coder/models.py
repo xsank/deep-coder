@@ -32,11 +32,11 @@ class ModelRegistry:
                 aliases=["pro", "deepseek-pro"],
             ),
             ModelInfo(
-                id="deepseek-v4-flash",
+                id="deepseek-flash",
                 role=ModelRole.FLASH,
                 supports_tools=True,
                 supports_reasoning=True,
-                aliases=["flash", "deepseek-flash", "deepseek-chat", "deepseek-reasoner"],
+                aliases=["flash", "deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner"],
             ),
         ]
         self._alias_map: dict[str, int] = {}

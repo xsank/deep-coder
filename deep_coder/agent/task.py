@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from graphlib import TopologicalSorter
 from typing import Any, Optional
 
 
@@ -26,9 +27,30 @@ class Task:
     result: Optional[str] = None
     error: Optional[str] = None
     retry_count: int = 0
+    evidence: list[str] = field(default_factory=list)
+    tool_errors: dict[str, str] = field(default_factory=dict)
+    denied: bool = False
+    mutated: bool = False
+    remote_requested: bool = False
+    # Runtime only. No scope or evidence is accepted from a model-generated plan.
+    allowed_tools: frozenset[str] | None = None
+    file_target: str = ""
+    requires_change: bool = False
+    used_tools: set[str] = field(default_factory=set)
+    changed_files: set[str] = field(default_factory=set)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Task:
+        if not isinstance(data, dict) or not all(
+            isinstance(data.get(k), str) and data[k].strip() for k in ("id", "description")
+        ):
+            raise ValueError("Task requires a nonempty id and description")
+        for key in ("tools_needed", "depends_on"):
+            items = data.get(key, [])
+            if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
+                raise ValueError(f"Invalid {key}")
+        if not isinstance(data.get("context", ""), str):
+            raise ValueError("Invalid task context")
         return cls(
             id=data["id"],
             description=data["description"],
@@ -69,6 +91,16 @@ class Plan:
             description=data.get("plan", ""),
             tasks=[Task.from_dict(t) for t in data.get("tasks", [])],
         )
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.description, str) or len(self.tasks) > 64:
+            raise ValueError("Invalid plan description or too many tasks")
+        graph = {task.id: task.depends_on for task in self.tasks}
+        if len(graph) != len(self.tasks):
+            raise ValueError("Duplicate task id")
+        if any(dep not in graph for deps in graph.values() for dep in deps):
+            raise ValueError("Missing dependency")
+        TopologicalSorter(graph).prepare()  # Raises CycleError (ValueError) before any work.
 
     def get_ready_tasks(self) -> list[Task]:
         completed_ids = {t.id for t in self.tasks if t.status == TaskStatus.COMPLETED}

@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import signal
 from typing import Any
 
 from deep_coder.tools.base import Tool, ToolResult
+
+
+def subprocess_env() -> dict[str, str]:
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"DEEPSEEK_API_KEY", "DEEP_CODER_SERVER_TOKEN"}
+    }
 
 
 class ExecShellTool(Tool):
@@ -61,12 +71,20 @@ class ExecShellTool(Tool):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=work_dir,
+                start_new_session=os.name == "posix",
+                env=subprocess_env(),
             )
             try:
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-            except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
+            except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+                with contextlib.suppress(ProcessLookupError):
+                    if os.name == "posix":
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    else:
+                        proc.kill()
+                await proc.communicate()
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
                 return ToolResult.error(f"Command timed out after {timeout}s: {command}")
 
             output_parts = []
@@ -76,6 +94,8 @@ class ExecShellTool(Tool):
                 output_parts.append(f"[stderr]\n{stderr.decode('utf-8', errors='replace')}")
 
             output = "\n".join(output_parts) if output_parts else "(no output)"
+            if len(output) > 50000:
+                output = output[:5000] + "\n... 已截断 ...\n" + output[-45000:]
             exit_code = proc.returncode or 0
 
             if exit_code != 0:

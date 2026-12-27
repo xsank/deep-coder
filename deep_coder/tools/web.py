@@ -1,240 +1,164 @@
-"""Web tools: search and fetch."""
+"""DeepSeek Search and Fetch. Remote resources are never fetched locally."""
 
 from __future__ import annotations
 
-import asyncio
-import html
-import re
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlsplit
 
 import httpx
 
-from deep_coder.tools.base import Tool, ToolResult
-
-_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-)
-
-_SCRIPT_STYLE_RE = re.compile(
-    r"<(script|style|noscript)[^>]*>.*?</\1>",
-    re.DOTALL | re.IGNORECASE,
-)
-_TAG_RE = re.compile(r"<[^>]+>")
-_MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
-_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
-
-_DDG_RESULT_RE = re.compile(
-    r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
-    re.DOTALL,
-)
-_DDG_SNIPPET_RE = re.compile(
-    r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>',
-    re.DOTALL,
-)
+from deep_coder.client import WEB_REQUEST_CNY, UsageStats
+from deep_coder.config import ModelConfig
+from deep_coder.tools.base import DeepSeekTool, ToolResult
+from deep_coder.tools.remote import credentials, failure, response_data
 
 
-def _html_to_text(raw_html: str) -> str:
-    text = _SCRIPT_STYLE_RE.sub("", raw_html)
-    text = _TAG_RE.sub("", text)
-    text = html.unescape(text)
-    text = _MULTI_SPACE_RE.sub(" ", text)
-    text = _MULTI_NEWLINE_RE.sub("\n\n", text)
-    return text.strip()
+def public_url(url: str) -> str:
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or len(url) > 8192
+    ):
+        raise ValueError("Unsupported URL")
+    return url
 
 
-def _clean_ddg_url(raw_url: str) -> str:
-    if "uddg=" in raw_url:
-        match = re.search(r"uddg=([^&]+)", raw_url)
-        if match:
-            return unquote(match.group(1))
-    return raw_url
+async def request(
+    model: ModelConfig | None, usage: UsageStats | None, route: str, **payload: Any
+) -> dict:
+    base, headers = credentials(model)
+    if usage:
+        usage.check_budget(WEB_REQUEST_CNY)
+    async with httpx.AsyncClient(timeout=35, follow_redirects=False) as client:
+        response = await client.post(f"{base}/v1/tools/{route}", headers=headers, json=payload)
+    return response_data(response)
 
 
-class WebSearchTool(Tool):
-    @property
-    def name(self) -> str:
-        return "web_search"
-
-    @property
-    def description(self) -> str:
-        return (
-            "Search the web using DuckDuckGo. "
-            "Returns titles, URLs, and snippets for the top results. "
-            "Use for finding documentation, solutions, references, or current information."
+def _entry(item: dict, need_content: bool) -> str:
+    lines = [f"{item['title']} ({item['url']})"]
+    image = item.get("image") or {}
+    link = image.get("originurl") or image.get("url") or image.get("thumbnail_url")
+    if link:
+        lines.append(f"图片 {image.get('image_alt') or ''} {link}")
+    content = item.get("content") if need_content else ""
+    if isinstance(content, list):
+        content = "\n".join(
+            part.get("text", "")
+            if part.get("type") == "text"
+            else f"{part.get('img_alt') or ''} {part.get('img_url') or ''}"
+            for part in content
         )
+    lines.append(content or item.get("summary") or item.get("snippet") or "")
+    return "\n".join(lines)
 
-    @property
-    def parameters(self) -> dict[str, Any]:
-        return {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query.",
-                },
-                "max_results": {
-                    "type": "integer",
-                    "description": "Maximum number of results to return. Default: 5.",
-                },
+
+class WebSearchTool(DeepSeekTool):
+    name = "web_search"
+    description = (
+        "Search public documentation or images with DeepSeek. query accepts site:, lang:, "
+        "after:, before: filters. Cite source URLs. Never include private code or credentials."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "maxLength": 10000,
+                "description": "Required except for image_to_image.",
             },
-            "required": ["query"],
-        }
-
-    @property
-    def is_read_only(self) -> bool:
-        return True
-
-    @property
-    def requires_approval(self) -> bool:
-        return True
+            "search_type": {"type": "string", "enum": ["text", "text_to_image", "image_to_image"]},
+            "image_url": {
+                "type": "string",
+                "description": "Public image URL for image_to_image only.",
+            },
+            "need_content": {"type": "boolean", "description": "Include available page text."},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
+        },
+        "required": [],
+    }
 
     async def execute(
         self,
-        query: str,
-        max_results: int = 2,
-        **_: Any,
+        query: str = "",
+        max_results: int = 5,
+        *,
+        search_type: str = "text",
+        image_url: str | None = None,
+        need_content: bool = False,
+        model: ModelConfig | None = None,
+        usage: UsageStats | None = None,
     ) -> ToolResult:
-        if not query.strip():
-            return ToolResult.error("Empty search query.")
-
-        last_err = ""
-        for attempt in range(3):
-            if attempt > 0:
-                await asyncio.sleep(1.5 * attempt)
-            try:
-                async with httpx.AsyncClient(
-                    timeout=20,
-                    follow_redirects=True,
-                ) as client:
-                    resp = await client.post(
-                        "https://html.duckduckgo.com/html/",
-                        data={"q": query},
-                        headers={"User-Agent": _USER_AGENT},
-                    )
-                    resp.raise_for_status()
-                break
-            except httpx.TimeoutException:
-                last_err = "Search timed out."
-            except httpx.HTTPError as e:
-                last_err = f"Search failed: {e}"
-        else:
-            return ToolResult.error(last_err)
-
-        body = resp.text
-        titles_urls = _DDG_RESULT_RE.findall(body)
-        snippets = _DDG_SNIPPET_RE.findall(body)
-
-        if not titles_urls:
-            return ToolResult.ok(f"No results found for: {query}")
-
-        results: list[str] = []
-        for i, (raw_url, raw_title) in enumerate(titles_urls[:max_results]):
-            url = _clean_ddg_url(raw_url)
-            title = _html_to_text(raw_title).strip() or url
-            snippet = _html_to_text(snippets[i]).strip() if i < len(snippets) else ""
-            entry = f"{i + 1}. [{title}]({url})"
-            if snippet:
-                entry += f"\n   {snippet}"
-            results.append(entry)
-
-        return ToolResult.ok(
-            "\n\n".join(results),
-            result_count=len(results),
-        )
+        try:
+            if search_type not in ("text", "text_to_image", "image_to_image"):
+                raise ValueError("不支持的搜索类型")
+            if not isinstance(query, str) or len(query) > 10000:
+                raise ValueError("搜索词最多 10000 字符")
+            if not query.strip() and search_type != "image_to_image":
+                raise ValueError("Empty search query.")
+            if type(max_results) is not int or not isinstance(need_content, bool):
+                raise ValueError("搜索数量或正文选项无效")
+            count = max(1, min(50, max_results))
+            payload: dict[str, Any] = {"count": count}
+            if query.strip():
+                payload["query"] = query
+            if need_content:
+                payload["need_content"] = True
+            if search_type != "text":
+                payload["type"] = search_type
+            if search_type == "image_to_image":
+                payload["image"] = {"url": public_url(image_url or "")}
+            elif image_url is not None:
+                raise ValueError("只有以图搜图可传入图片地址")
+            data = await request(model, usage, "search", **payload)
+            results = data["results"]
+            if not isinstance(results, list):
+                raise ValueError("搜索结果格式异常")
+            if results and usage:
+                usage.web_requests += 1
+            entries = [_entry(item, need_content) for item in results[:count]]
+            text = "\n\n".join(entries) or "No results"
+            if len(text) > 50000:
+                text = text[:50000] + "\n… 搜索结果已截断"
+            return ToolResult.ok(text, result_count=len(entries))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            return ToolResult.error(f"DeepSeek 搜索失败，{failure(exc)}")
 
 
-class WebFetchTool(Tool):
-    @property
-    def name(self) -> str:
-        return "web_fetch"
-
-    @property
-    def description(self) -> str:
-        return (
-            "Fetch a web page and extract its text content. "
-            "Use for reading documentation, articles, API references, or any URL. "
-            "HTML is automatically converted to plain text."
-        )
-
-    @property
-    def parameters(self) -> dict[str, Any]:
-        return {
-            "type": "object",
-            "properties": {
-                "url": {
-                    "type": "string",
-                    "description": "The URL to fetch.",
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "description": "Maximum characters to return. Default: 50000.",
-                },
-            },
-            "required": ["url"],
-        }
-
-    @property
-    def is_read_only(self) -> bool:
-        return True
-
-    @property
-    def requires_approval(self) -> bool:
-        return True
+class WebFetchTool(DeepSeekTool):
+    name = "web_fetch"
+    description = "Get public web page text through DeepSeek. Do not send private URLs."
+    parameters = {
+        "type": "object",
+        "properties": {"url": {"type": "string"}, "max_chars": {"type": "integer"}},
+        "required": ["url"],
+    }
 
     async def execute(
         self,
         url: str,
         max_chars: int = 50000,
-        **_: Any,
+        *,
+        model: ModelConfig | None = None,
+        usage: UsageStats | None = None,
     ) -> ToolResult:
         if not url.strip():
             return ToolResult.error("Empty URL.")
-
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            if not parsed.scheme:
-                url = f"https://{url}"
-            else:
-                return ToolResult.error(f"Unsupported URL scheme: {parsed.scheme}")
-
-        last_err = ""
-        for attempt in range(3):
-            if attempt > 0:
-                await asyncio.sleep(1.5 * attempt)
-            try:
-                async with httpx.AsyncClient(
-                    timeout=25,
-                    follow_redirects=True,
-                ) as client:
-                    resp = await client.get(
-                        url,
-                        headers={"User-Agent": _USER_AGENT},
-                    )
-                    resp.raise_for_status()
-                break
-            except httpx.TimeoutException:
-                last_err = f"Fetch timed out: {url}"
-            except httpx.HTTPError as e:
-                last_err = f"Fetch failed: {e}"
-        else:
-            return ToolResult.error(last_err)
-
-        content_type = resp.headers.get("content-type", "")
-        raw = resp.text
-
-        if "text/html" in content_type or raw.strip().startswith("<!"):
-            text = _html_to_text(raw)
-        else:
-            text = raw
-
-        if len(text) > max_chars:
-            text = text[:max_chars] + "\n\n... (truncated)"
-
-        domain = urlparse(url).netloc
-        return ToolResult.ok(
-            f"Source: {url}\n\n{text}",
-            domain=domain,
-            chars=len(text),
-        )
+        try:
+            if not urlsplit(url).scheme:
+                url = "https://" + url
+            data = await request(model, usage, "fetch", url=public_url(url))
+            text = data["content"]
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("抓取结果没有正文")
+            if usage:
+                usage.web_requests += 1
+            limit = max(1, min(50000, max_chars))
+            if len(text) > limit:
+                text = text[:limit] + "\n... (truncated)"
+            return ToolResult.ok(
+                f"Source: {url}\n\n{text}", domain=urlsplit(url).netloc, chars=len(text)
+            )
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            return ToolResult.error(f"DeepSeek 网页抓取失败，{failure(exc)}")

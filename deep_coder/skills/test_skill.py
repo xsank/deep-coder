@@ -41,6 +41,9 @@ class TestSkill(Skill):
         return None
 
     async def execute(self, arg: str, ctx: SkillContext) -> None:
+        if ctx.config.shell_allowed is False:
+            print_error("Shell 已禁用")
+            return
         cmd = arg.strip()
         if not cmd:
             cmd = self._detect_test_command(ctx.cwd)

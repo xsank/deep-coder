@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from deep_coder.tools.base import Tool, ToolResult
+from deep_coder.tools.workspace import visible
 
 BINARY_EXTENSIONS = {
     ".png",
@@ -42,6 +45,23 @@ BINARY_EXTENSIONS = {
     ".db",
     ".bin",
 }
+
+
+def _walk_sources(root: Path, pattern: str | None) -> Iterator[Path]:
+    if root.is_file():
+        yield root
+        return
+    for folder, dirs, names in os.walk(root):
+        current = Path(folder)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and visible(root, current / d))
+        for name in sorted(names):
+            file = current / name
+            if not name.startswith(".") and (
+                not pattern
+                or file.match(pattern)
+                or (pattern.startswith("**/") and file.match(pattern[3:]))
+            ):
+                yield file
 
 
 class GrepFilesTool(Tool):
@@ -113,32 +133,25 @@ class GrepFilesTool(Tool):
         matches: list[str] = []
         files_searched = 0
 
-        if search_path.is_file():
-            file_list = [search_path]
-        else:
-            file_list = sorted(search_path.rglob(glob or "*"))
-
-        for file_path in file_list:
-            if not file_path.is_file():
+        for file_path in _walk_sources(search_path, glob):
+            if not file_path.is_file() or not visible(search_path, file_path):
                 continue
             if file_path.suffix.lower() in BINARY_EXTENSIONS:
-                continue
-            if any(part.startswith(".") for part in file_path.parts):
                 continue
 
             files_searched += 1
             try:
-                content = file_path.read_text(encoding="utf-8", errors="replace")
-                for lineno, line in enumerate(content.splitlines(), 1):
-                    if regex.search(line):
-                        rel = (
-                            file_path.relative_to(search_path)
-                            if search_path.is_dir()
-                            else file_path.name
-                        )
-                        matches.append(f"{rel}:{lineno}: {line.rstrip()}")
-                        if len(matches) >= max_results:
-                            break
+                with file_path.open(encoding="utf-8", errors="replace") as stream:
+                    for lineno, line in enumerate(stream, 1):
+                        if regex.search(line):
+                            rel = (
+                                file_path.relative_to(search_path)
+                                if search_path.is_dir()
+                                else file_path.name
+                            )
+                            matches.append(f"{rel}:{lineno}: {line.rstrip()}")
+                            if len(matches) >= max_results:
+                                break
             except (PermissionError, OSError):
                 continue
 
@@ -200,7 +213,11 @@ class GlobFilesTool(Tool):
             return ToolResult.error(f"Path not found: {base}")
 
         try:
-            files = sorted(base.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+            files = sorted(
+                (f for f in base.glob(pattern) if visible(base, f)),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
             files = [f for f in files if f.is_file()]
             total = len(files)
             truncated = files[:max_results]

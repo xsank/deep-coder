@@ -223,3 +223,7 @@ __marimo__/
 
 # Claude
 CLAUDE.md
+
+# Extension build output
+node_modules/
+*.vsix

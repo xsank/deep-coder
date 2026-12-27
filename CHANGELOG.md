@@ -1,0 +1,35 @@
+# 更新日志
+
+## 0.2.0
+
+2026-12-27
+
+本版默认按任务选择 DeepSeek 模型，增加独立验收、中文交互和可选的搜索与文档工具。
+
+### 安装与升级
+
+- 使用 Python 3.10 或更高版本，执行 `python -m pip install --upgrade "deep-coder-cli==0.2.0"`。也可以下载匹配系统和处理器的独立程序，使用 `SHA256SUMS` 核验。
+- 执行 `deep-coder --version` 确认版本，使用 `deep-coder --doctor` 检查本地配置。后者不会调用模型。
+- 使用 VS Code 时，请同步安装 [deep-coder-0.2.0.vsix](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，关闭旧服务并重载窗口。
+- 从 0.1.0 升级时，请把项目中的服务地址、模型、预算、验收命令和自动审批偏好迁移到用户配置 `~/.deep-coder/config.toml`。项目配置无法放宽用户授权。费用显示改为人民币估算。
+
+### 模型选择与费用
+
+- `auto` 默认在本地判断复杂度。普通任务优先 Flash，复杂或敏感任务由 Pro 规划与复核。可安全重试的执行失败和验收异常可触发升级。
+- CLI 与 VS Code 支持 `/mode economy`、`/mode quality` 和 `/mode auto`。使用 `/model` 查看上次任务的选择，`/cost` 查看会话费用估算。命令行也可使用 `--mode` 或 `DEEP_CODER_MODE`。
+- 支持 `deepseek-flash`、缓存命中计价和会话软预算。预算触发后阻止新请求，已发出的请求仍可能计费。
+
+### 工具、审批与验收
+
+- 新增 `/search`、`/images`、`/fetch`、`/ocr` 和 `/parse`。联网查询和文件上传默认关闭，可按需启用 `--web`、`--documents`。文档工具会上传完整文件，使用前请确认内容可以外发。
+- 修复依赖任务在重试成功后未启动、错误上下文丢失与重试超出并发上限的问题。增加依赖图校验、任务超时和 `verify_command`。独立检查失败会阻止报告完成。
+- 简单任务可在本地生成受限计划。单文件定向编辑需要真实差异，独立检查通过时可省略模型复核。文件操作增加工作区校验、按次撤销和覆盖冲突检测。
+- VS Code 支持计划与操作审批、进度、差异和报告回传，修复同一连接上的审批阻塞与 `/review`。本机服务采用连接令牌。
+
+[配置与使用说明](https://github.com/xsank/deep-coder/blob/v0.2.0/README.md) · [插件说明](https://github.com/xsank/deep-coder/blob/v0.2.0/plugins/vscode/README.md) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.1.0...v0.2.0)
+
+## 0.1.0
+
+2026-05-13
+
+首次发布 Deep Coder 命令行程序及 VS Code 扩展，支持 DeepSeek 规划、并行执行和结果复核。

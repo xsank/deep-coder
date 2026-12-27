@@ -1,16 +1,18 @@
-"""Orchestrator agent — uses Pro model for planning and verification, Flash for execution."""
+"""Plan, execute and verify tasks using a per-request model route."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import re
+from dataclasses import replace
 from typing import Any, Callable, Coroutine, Optional
 
+from deep_coder.agent.routing import Route, choose_route, needs_pro_review, skill_role
 from deep_coder.agent.task import Plan, Task, TaskStatus
 from deep_coder.agent.worker import OnApprove, Worker
 from deep_coder.client import DeepSeekClient, strip_dsml
-from deep_coder.config import Config
+from deep_coder.config import Config, RoutingMode
 from deep_coder.display import (
     ReasoningStreamDisplay,
     TaskProgressDisplay,
@@ -38,9 +40,19 @@ def _make_assistant_msg(response: dict[str, Any]) -> dict[str, Any]:
 
 
 class Orchestrator:
-    """Two-tier agent: Pro for planning/verification, Flash workers for execution."""
+    """One conversation, with an independent route for each user request."""
 
-    def __init__(self, client: DeepSeekClient, config: Config, tool_registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        client: DeepSeekClient,
+        config: Config,
+        tool_registry: ToolRegistry,
+        *,
+        router: Callable[[str, RoutingMode], Route] = choose_route,
+    ) -> None:
+        self.router = router
+        self.last_route: Route | None = None
+        self.route_log: list[str] = []
         self.client = client
         self.config = config
         self.tool_registry = tool_registry
@@ -50,9 +62,36 @@ class Orchestrator:
         self._on_approve: OnApprove = None
         self._on_plan_approval: OnPlanApproval = None
         self._plan_revision_depth = 0
+        self.on_event: Any = None
+        self.last_status = "idle"
         self._prompt_cache_loaded = False
         self._cached_coder_md: str | None = None
         self._cached_memories: str | None = None
+
+    def _record_route(self, step: str) -> None:
+        if not self.route_log or self.route_log[-1] != step:
+            self.route_log.append(step)
+
+    def route_summary(self) -> str:
+        if not self.last_route:
+            return ""
+        return f"{self.last_route.mode} · {self.last_route.reason} · " + " → ".join(self.route_log)
+
+    def route_skill(self, command: str, prompt: str) -> ModelRole:
+        role = skill_role(self.config, command, prompt)
+        self.last_route = Route(self.config.agent.routing_mode, role, role, role, command)
+        self.route_log = [role.value.title()]
+        return role
+
+    def model_summary(self) -> str:
+        model = self.config.model
+        summary = (
+            f"模式 {self.config.agent.routing_mode} · Flash {model.flash_model}"
+            f" · Pro {model.pro_model}"
+        )
+        if self.last_route:
+            summary += f"\n上次任务 {self.route_summary()}"
+        return summary
 
     def set_cwd(self, cwd: str) -> None:
         self._cwd = cwd
@@ -79,6 +118,7 @@ class Orchestrator:
         "hi",
         "hello",
         "hey",
+        "hey there",
         "thanks",
         "thank you",
         "ok",
@@ -100,7 +140,7 @@ class Orchestrator:
         text = message.strip().lower()
         if len(text) > 30:
             return False
-        return any(text.startswith(g) for g in self._GREETING_PREFIXES)
+        return text.rstrip("!！。.?？~～ ") in self._GREETING_PREFIXES
 
     def _estimate_tokens(self) -> int:
         """Rough token estimate: ~4 chars per token."""
@@ -112,21 +152,34 @@ class Orchestrator:
         on_token: Any = None,
         on_status: Any = None,
     ) -> str:
-        self.conversation.append({"role": "user", "content": user_message})
-
+        self.last_status = "unverified"
+        route = self.router(user_message, self.config.agent.routing_mode)
+        if self._plan_revision_depth and self.last_route:
+            # Edits to plans require a fresh plan and must retain any stronger review.
+            if self.last_route.reviewer == ModelRole.PRO:
+                route = replace(
+                    route,
+                    planner=ModelRole.PRO,
+                    reviewer=ModelRole.PRO,
+                    reason=self.last_route.reason,
+                )
+            route = replace(route, shortcut="", target="")
+        self.last_route = route
+        self.route_log.clear()
         if self._estimate_tokens() > self.config.model.context_limit:
             n = len(self.conversation)
             console.print(f"  [dim]Auto-compacting conversation ({n} messages)...[/dim]")
             await self.compact()
 
+        self.conversation.append({"role": "user", "content": user_message})
         if self._is_simple_greeting(user_message):
+            self.last_route = replace(route, reason="简短问候")
+            self._record_route("Flash")
             response = await self.client.collect_stream(
                 messages=[
                     {
                         "role": "system",
-                        "content": (
-                            "You are Deep Coder, a helpful coding assistant. Be brief and friendly."
-                        ),
+                        "content": "你是 Deep Coder，请简短友好地回答，默认使用简体中文。",
                     },
                     {"role": "user", "content": user_message},
                 ],
@@ -137,43 +190,78 @@ class Orchestrator:
             self.conversation.append({"role": "assistant", "content": content})
             return content
 
-        from deep_coder.context import collect_project_context
+        plan = route.local_plan(user_message)
+        if plan:
+            self._record_route("本地规划")
+            if route.shortcut in {"search", "ocr"}:
+                flag = "--web" if route.shortcut == "search" else "--documents"
+                if not any(
+                    self.tool_registry.get(name) and self.tool_registry.enabled(name)
+                    for name in plan.tasks[0].allowed_tools or ()
+                ):
+                    self._record_route("工具未启用")
+                    message = f"所需工具未启用。请检查项目限制或使用 deep-coder {flag} 启动。"
+                    self.conversation.append({"role": "assistant", "content": message})
+                    if on_token:
+                        await on_token(message)
+                    return message
+            self._ensure_prompt_cache()
+            # Supply a textual record if the user requests a revised plan.
+            response = {"content": f"{plan.description}\n{user_message}"}
+            content = response["content"]
+        else:
+            self._record_route(f"{route.planner.value.title()} 规划")
+            from deep_coder.context import collect_project_context
 
-        project_ctx = await collect_project_context(self._cwd)
+            project_ctx = await collect_project_context(self._cwd)
 
-        self._ensure_prompt_cache()
-        system_prompt = get_orchestrator_prompt(
-            self._cwd,
-            project_context=project_ctx,
-            cached_coder_md=self._cached_coder_md,
-            cached_memories=self._cached_memories,
-        )
-        messages = [{"role": "system", "content": system_prompt}] + self.conversation
-
-        reasoning_display = ReasoningStreamDisplay()
-        try:
-            await reasoning_display.start()
-            response = await self.client.collect_stream(
-                messages=messages,
-                model_role=ModelRole.PRO,
-                on_token=None,
-                on_reasoning=reasoning_display.on_reasoning,
+            self._ensure_prompt_cache()
+            system_prompt = get_orchestrator_prompt(
+                self._cwd,
+                project_context=project_ctx,
+                cached_coder_md=self._cached_coder_md,
+                cached_memories=self._cached_memories,
             )
-            await reasoning_display.stop()
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            await reasoning_display.stop(interrupted=True)
-            raise KeyboardInterrupt("Interrupted during planning")
+            available = ", ".join(
+                tool.name
+                for tool in self.tool_registry.list_tools()
+                if self.tool_registry.enabled(tool.name)
+            )
+            system_prompt += f"\n本次 Worker 实际可用的工具仅有 {available or '无'}。"
+            messages = [{"role": "system", "content": system_prompt}] + self.conversation
 
-        content = strip_dsml(response.get("content") or "")
+            reasoning_display = ReasoningStreamDisplay(model=route.planner.value.title())
+            try:
+                await reasoning_display.start()
+                response = await self.client.collect_stream(
+                    messages=messages,
+                    model_role=route.planner,
+                    on_token=None,
+                    on_reasoning=reasoning_display.on_reasoning,
+                )
+                await reasoning_display.stop()
+            except BaseException:
+                await reasoning_display.stop(interrupted=True)
+                raise
 
-        plan = self._try_extract_plan(content)
-        if not plan and len(content) > 100:
-            plan = await self._retry_for_plan(content, system_prompt)
+            content = strip_dsml(response.get("content") or "")
+
+            plan = self._try_extract_plan(content)
+            if (not plan or not plan.tasks) and ('"tasks"' in content or not content.strip()):
+                retry = ModelRole.PRO if route.mode == "auto" else route.planner
+                self._record_route(f"{retry.value.title()} 重做计划")
+                plan = await self._retry_for_plan(content, system_prompt, retry)
+                if retry == ModelRole.PRO:
+                    route = replace(route, reviewer=retry)
+                    self.last_route = route
+            if (not plan or not plan.tasks) and ('"tasks"' in content or not content.strip()):
+                raise ValueError("计划格式或依赖关系无效，未执行操作。")
+        console.print("  " + self.route_summary(), style="dim", markup=False)
         if plan and len(plan.tasks) > 0:
             plan_tasks_info = [
                 {
                     "id": t.id,
-                    "desc": t.description[:128] + ("..." if len(t.description) > 128 else ""),
+                    "desc": t.description,
                     "deps": t.depends_on,
                 }
                 for t in plan.tasks
@@ -186,6 +274,7 @@ class Orchestrator:
                     plan_tasks_info,
                 )
                 if approval == "no":
+                    self.last_status = "rejected"
                     self.conversation.append(
                         {
                             "role": "assistant",
@@ -216,15 +305,9 @@ class Orchestrator:
                     finally:
                         self._plan_revision_depth -= 1
 
-            try:
-                result = await self._run_plan_loop(
-                    plan,
-                    user_message,
-                    on_token,
-                )
-            except (KeyboardInterrupt, asyncio.CancelledError):
-                raise KeyboardInterrupt("Interrupted during execution")
-
+            result = await self._run_plan_loop(plan, user_message, on_token, route=route)
+            if on_token and result:
+                await on_token(result)
             self.conversation.append({"role": "assistant", "content": result})
             return ""
 
@@ -246,7 +329,7 @@ class Orchestrator:
             data = json.loads(json_match.group(1))
             if "tasks" in data and isinstance(data["tasks"], list):
                 return Plan.from_dict(data)
-        except (json.JSONDecodeError, KeyError):
+        except (ValueError, TypeError, KeyError):
             pass
         return None
 
@@ -254,8 +337,9 @@ class Orchestrator:
         self,
         first_response: str,
         system_prompt: str,
+        role: ModelRole = ModelRole.PRO,
     ) -> Optional[Plan]:
-        """Re-prompt the Pro model to produce a JSON task plan."""
+        """Re-prompt the selected model to produce a JSON task plan."""
         retry_msg = (
             "Your response did not include a JSON task plan. "
             "You MUST delegate to workers — you cannot read files, "
@@ -273,7 +357,7 @@ class Orchestrator:
         )
         response = await self.client.collect_stream(
             messages=messages,
-            model_role=ModelRole.PRO,
+            model_role=role,
         )
         content = strip_dsml(response.get("content") or "")
         return self._try_extract_plan(content)
@@ -291,10 +375,14 @@ class Orchestrator:
             parts.append(f"[{role}]: {truncated}")
         return "\n".join(parts) if parts else ""
 
-    async def _execute_plan_with_progress(self, plan: Plan, n_tasks: int = 0) -> None:
+    async def _execute_plan_with_progress(
+        self, plan: Plan, n_tasks: int = 0, *, route: Route | None = None
+    ) -> None:
         """Execute plan with live progress display showing all task states."""
+        route = route or self.router(plan.description, self.config.agent.routing_mode)
+        self._record_route(f"{route.executor.value.title()} 执行")
         detail = f"{n_tasks} task{'s' if n_tasks > 1 else ''}" if n_tasks else ""
-        progress = TaskProgressDisplay(detail=detail)
+        progress = TaskProgressDisplay(detail=detail, model=route.executor.value.title())
         await progress.start(plan.tasks)
 
         max_concurrent = self.config.agent.max_workers
@@ -302,10 +390,19 @@ class Orchestrator:
 
         async def on_worker_status(task_id: str, status: str, detail: str) -> None:
             await progress.update(task_id, status, detail)
+            if self.on_event:
+                await self.on_event(
+                    {
+                        "type": "task_progress",
+                        "task_id": task_id,
+                        "status": status,
+                        "detail": detail,
+                    }
+                )
 
         async def on_approve_with_pause(tool_name: str, arguments: str) -> bool:
             if not self._on_approve:
-                return True
+                return False
             async with approve_lock:
                 progress.pause()
                 try:
@@ -331,60 +428,67 @@ class Orchestrator:
         self._ensure_prompt_cache()
         conv_summary = self._build_conversation_summary()
 
-        try:
-            while not plan.is_complete:
-                ready = plan.get_ready_tasks()
-                if not ready:
-                    break
-
-                batch = ready[:max_concurrent]
-                completed_tasks = {t.id: t for t in plan.tasks if t.status == TaskStatus.COMPLETED}
-                for task in batch:
-                    if task.depends_on:
-                        dep_results = []
-                        for dep_id in task.depends_on:
-                            dep = completed_tasks.get(dep_id)
-                            if dep and dep.result:
-                                dep_results.append(f"[{dep_id}]: {dep.result[:3000]}")
-                        if dep_results:
-                            task.context += "\n\nCompleted dependency results:\n" + "\n".join(
-                                dep_results
-                            )
-                coros = [
-                    self._run_worker(
-                        task,
-                        on_worker_status=on_worker_status,
-                        on_approve=on_approve_with_pause,
-                        on_tool_action=on_tool_action,
-                        conversation_summary=conv_summary,
-                    )
-                    for task in batch
-                ]
-                await asyncio.gather(*coros)
-
-            failed_tasks = [
-                t for t in plan.tasks if t.status == TaskStatus.FAILED and t.retry_count == 0
-            ]
-            if failed_tasks:
-                for task in failed_tasks:
+        async def run(task: Task) -> None:
+            for attempt in range(2):
+                role = route.retry_role() if attempt else route.executor
+                if attempt:
+                    if self.tool_registry.usage is not None:
+                        self.tool_registry.usage.check_budget()
+                    label = f"{role.value.title()} 重试"
+                    self._record_route(label)
+                    if role != route.executor:
+                        progress.model = "Flash / Pro"
+                    error = task.error
                     task.mark_retrying()
                     task.context += (
-                        f"\n\nPrevious attempt failed with error: {task.error}"
-                        "\nPlease try a different approach."
+                        f"\nPrevious attempt failed with error: {error}\nTry a different approach."
                     )
-                    await on_worker_status(task.id, "running", "retrying")
-                retry_coros = [
-                    self._run_worker(
-                        task,
-                        on_worker_status=on_worker_status,
-                        on_approve=on_approve_with_pause,
-                        on_tool_action=on_tool_action,
-                        conversation_summary=conv_summary,
+                    task.tool_errors.clear()
+                    task.used_tools.clear()
+                    await on_worker_status(task.id, "running", label)
+                try:
+                    await asyncio.wait_for(
+                        self._run_worker(
+                            task,
+                            on_worker_status=on_worker_status,
+                            on_approve=on_approve_with_pause,
+                            on_tool_action=on_tool_action,
+                            conversation_summary=conv_summary,
+                            model_role=role,
+                        ),
+                        timeout=self.config.agent.worker_timeout,
                     )
-                    for task in failed_tasks
-                ]
-                await asyncio.gather(*retry_coros)
+                except asyncio.TimeoutError:
+                    task.mark_failed("Worker timed out")
+                if task.status == TaskStatus.COMPLETED:
+                    return
+                # Don't replay writes or a potentially billable external request.
+                if task.denied or task.mutated or task.remote_requested or task.retry_count:
+                    break
+            await on_worker_status(task.id, "failed", task.error or "failed")
+
+        by_id = {t.id: t for t in plan.tasks}
+        running: set[asyncio.Task[None]] = set()
+        try:
+            while True:
+                for task in plan.get_ready_tasks()[: max_concurrent - len(running)]:
+                    for dep_id in task.depends_on:
+                        result = by_id[dep_id].result or ""
+                        task.context += f"\nCompleted dependency [{dep_id}]: {result[:3000]}"
+                    task.mark_running()
+                    running.add(asyncio.create_task(run(task)))
+                if not running:
+                    for task in plan.tasks:
+                        if task.status == TaskStatus.PENDING:
+                            task.mark_failed("Blocked by failed dependency")
+                            await on_worker_status(task.id, "failed", task.error)
+                    break
+                done, running = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.gather(*done)
         finally:
+            for job in running:
+                job.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
             await progress.stop()
 
         completed = sum(1 for t in plan.tasks if t.status == TaskStatus.COMPLETED)
@@ -407,10 +511,12 @@ class Orchestrator:
         on_approve: OnApprove = None,
         on_tool_action: Any = None,
         conversation_summary: str = "",
+        model_role: ModelRole = ModelRole.FLASH,
     ) -> None:
         try:
             await self.worker.execute(
                 task,
+                model_role=model_role,
                 on_status=on_status,
                 on_worker_status=on_worker_status,
                 on_approve=on_approve or self._on_approve,
@@ -418,63 +524,134 @@ class Orchestrator:
                 conversation_summary=conversation_summary,
                 cached_coder_md=self._cached_coder_md,
                 cached_memories=self._cached_memories,
+                on_event=self.on_event,
             )
         except Exception as e:
             task.mark_failed(str(e))
             if on_worker_status:
                 await on_worker_status(task.id, "failed", str(e)[:60])
 
-    # ── Plan-Execute-Verify loop ─────────────────────────────────────────
+    async def _check_workspace(self) -> tuple[bool, str]:
+        command = self.config.agent.verify_command.strip()
+        if not command:
+            return True, ""
+        if not self.config.shell_allowed:
+            raise PermissionError("必跑检查未执行，Shell 已禁用")
+        args = json.dumps({"command": command}, ensure_ascii=False)
+        if self.config.approval_policy != "auto" and (
+            not self._on_approve or not await self._on_approve("exec_shell", args)
+        ):
+            raise PermissionError("用户未授权必跑检查")
+        result = await self.tool_registry.dispatch("exec_shell", args)
+        code = (result.metadata or {}).get("exit_code")
+        return (
+            result.success and code == 0,
+            f"检查 {command} (exit={code})\n{result.content[-2000:]}",
+        )
 
     async def _run_plan_loop(
-        self,
-        plan: Plan,
-        user_message: str,
-        on_token: Any = None,
+        self, plan: Plan, user_message: str, on_token: Any = None, *, route: Route
     ) -> str:
-        """Execute plan → verify → re-plan loop until Pro deems it complete."""
-        max_iter = self.config.agent.max_iterations
-        all_round_summaries: list[str] = []
-
-        for iteration in range(max_iter):
-            if iteration > 0:
-                plan_info = [
-                    {
-                        "id": t.id,
-                        "desc": t.description[:128],
-                        "deps": t.depends_on,
-                    }
-                    for t in plan.tasks
+        """Keep model judgements separate from the worker and command results."""
+        reviewer = route.reviewer
+        summaries: list[str] = []
+        changed = False
+        for iteration in range(self.config.agent.max_iterations):
+            if iteration:
+                info = [
+                    {"id": t.id, "desc": t.description, "deps": t.depends_on} for t in plan.tasks
                 ]
-                print_plan_summary(plan.description, plan_info)
-
-            n = len(plan.tasks)
-            await self._execute_plan_with_progress(plan, n)
-
+                print_plan_summary(plan.description, info)
+                if self._on_plan_approval:
+                    if await self._on_plan_approval(plan.description, info) != "yes":
+                        return "已停止，未批准后续计划。"
+            await self._execute_plan_with_progress(plan, len(plan.tasks), route=route)
+            changed |= any(t.mutated for t in plan.tasks)
+            if any(t.denied for t in plan.tasks):
+                reason = next(t.error for t in plan.tasks if t.denied)
+                return f"未完成，{reason}。请检查已有改动。"
+            check_ok, check = (True, "")
+            if self.config.agent.verify_command and not plan.failed_tasks:
+                try:
+                    check_ok, check = await self._check_workspace()
+                except PermissionError as exc:
+                    return f"未通过验收。{exc}"
             summary = self._build_round_summary(plan, iteration + 1)
-            all_round_summaries.append(summary)
+            summaries.append(summary + "\n" + check)
+            failures = [f"{t.id}: {t.error}" for t in plan.failed_tasks]
+            if not check_ok:
+                failures.append(check)
+            if check:
+                self._record_route("必跑检查通过" if check_ok else "必跑检查失败")
+            if (
+                route.mode == "auto"
+                and reviewer == ModelRole.FLASH
+                and (failures or needs_pro_review(plan))
+            ):
+                if plan.failed_tasks:
+                    self._record_route("任务失败")
+                elif not failures and not any(t.retry_count for t in plan.tasks):
+                    self._record_route("计划或操作需要加强复核")
+                reviewer = ModelRole.PRO
+            # A narrow read requires actual tool output. An edit additionally requires
+            # a real change and an independent, successful user-configured check.
+            if route.shortcut and not iteration and not failures and reviewer == ModelRole.FLASH:
+                task = plan.tasks[0]
+                read_ok = not task.requires_change and task.used_tools and not task.mutated
+                edit_ok = task.requires_change and task.changed_files and check
+                if task.result and (read_ok or edit_ok):
+                    self.last_status = "complete"
+                    if read_ok:
+                        self._record_route("只读结果")
+                    return ("必跑检查已通过。\n\n" if check else "") + task.result
 
             status, reason, body = await self._verify_and_decide(
-                plan,
-                user_message,
-                all_round_summaries,
+                plan, user_message, summaries, reviewer
             )
-
-            if status == "complete":
+            if (
+                route.mode == "auto"
+                and reviewer == ModelRole.FLASH
+                and (
+                    status == "unverified"
+                    or not body
+                    or (status == "continue" and not self._try_extract_plan(body))
+                )
+            ):
+                reviewer = ModelRole.PRO
+                self._record_route("验收格式无效")
+                status, reason, body = await self._verify_and_decide(
+                    plan, user_message, summaries, reviewer
+                )
+            if status == "complete" and not failures and body:
+                self.last_status = "complete"
+                if changed or check:
+                    note = "必跑检查已通过。" if check else "未配置独立验收命令，仅经模型复核。"
+                    if on_token:
+                        await on_token(note + "\n\n")
+                    else:
+                        console.print(note)
                 return body
-
-            console.print(f"  [yellow]↻[/yellow] [dim]iteration {iteration + 1}: {reason}[/dim]")
+            if status != "continue" or iteration + 1 >= self.config.agent.max_iterations:
+                detail = "\n".join(failures) or reason or "缺少有效验收报告"
+                return f"未通过验收。{detail}"
             new_plan = self._try_extract_plan(body)
             if not new_plan or not new_plan.tasks:
-                return body
+                return f"未通过验收，缺少有效的后续计划。{reason}"
+            if any(t.remote_requested or t.mutated for t in plan.failed_tasks):
+                return f"未通过验收，不自动重放可能产生副作用的任务。{reason}"
+            if route.shortcut:
+                # A model-proposed follow-up cannot widen an approved direct operation.
+                if any(t.remote_requested for t in plan.tasks):
+                    return f"未通过验收，不自动重复外部请求。{reason}"
+                if len(new_plan.tasks) != 1:
+                    return f"未通过验收，后续计划超出单任务范围。{reason}"
+                route.apply_scope(new_plan.tasks[0])
+            if route.mode == "auto":
+                reviewer = ModelRole.PRO
+                route = replace(route, executor=ModelRole.PRO, reviewer=reviewer)
+                self._record_route("验收要求补做")
             plan = new_plan
-
-        console.print("  [yellow]●[/yellow] [dim]max iterations reached[/dim]")
-        return await self._force_final_report(
-            user_message,
-            all_round_summaries,
-            on_token,
-        )
+        return "未通过验收，已达到最大轮次。"
 
     def _build_round_summary(self, plan: Plan, iteration: int) -> str:
         parts = [f"## Iteration {iteration} — {plan.description}"]
@@ -551,19 +728,16 @@ class Orchestrator:
         plan: Plan,
         original_request: str,
         all_round_summaries: list[str],
+        role: ModelRole = ModelRole.PRO,
     ) -> tuple[str, str, str]:
-        """Verify worker results, streaming report in real-time if complete.
-
-        Returns (status, reason, body).
-        """
-        from deep_coder.display import StreamPrinter
-
+        self._record_route(f"{role.value.title()} 复核")
         current_results = []
         for task in plan.tasks:
             st = "COMPLETED" if task.status == TaskStatus.COMPLETED else "FAILED"
             result_text = task.result or task.error or "No output"
             current_results.append(
-                f"### {task.id} [{st}]\nDescription: {task.description}\nResult: {result_text}\n"
+                f"### {task.id} [{st}]\nDescription: {task.description}\n"
+                f"Result: {result_text}\nTools: {task.evidence[-20:]}\n"
             )
 
         history_block = ""
@@ -578,149 +752,50 @@ class Orchestrator:
             "Current iteration worker results:\n\n"
             + "\n".join(current_results)
             + "\n\n"
+            + f"Runtime evidence:\n{all_round_summaries[-1]}\n"
             + self._get_verdict_instruction(original_request)
         )
 
-        buffer: list[str] = []
-        verdict_found = False
-        report_printer: StreamPrinter | None = None
-        reasoning_display = ReasoningStreamDisplay(phase="verifying")
-        reasoning_stopped = False
-
-        async def stop_reasoning() -> None:
-            nonlocal reasoning_stopped
-            if not reasoning_stopped:
-                reasoning_stopped = True
-                await reasoning_display.stop()
-
-        async def on_token(token: str) -> None:
-            nonlocal verdict_found, report_printer
-            buffer.append(token)
-
-            if report_printer is not None:
-                await report_printer.on_token(token)
-                return
-
-            if verdict_found:
-                return
-
-            text = "".join(buffer)
-            if len(text) < 25:
-                return
-
-            match = re.search(
-                r"```json\s*(\{.*?\})\s*```",
-                text,
-                re.DOTALL,
-            )
-            if not match:
-                return
-
-            try:
-                v = json.loads(match.group(1))
-            except json.JSONDecodeError:
-                return
-
-            if "status" not in v or not set(v.keys()) <= {"status", "reason"}:
-                return
-
-            verdict_found = True
-            if v["status"] == "complete":
-                await stop_reasoning()
-                report_printer = StreamPrinter(
-                    phase="reporting",
-                    phase_detail="generating report",
-                    skip_spinner=True,
-                )
-                rest = text[match.end() :].lstrip("\n")
-                if rest:
-                    await report_printer.on_token(rest)
-
         self._ensure_prompt_cache()
-        sys_prompt = get_orchestrator_prompt(
+        prompt_system = get_orchestrator_prompt(
             self._cwd,
             cached_coder_md=self._cached_coder_md,
             cached_memories=self._cached_memories,
         )
-
-        await reasoning_display.start()
+        display = ReasoningStreamDisplay(phase="verifying", model=role.value.title())
+        await display.start()
         try:
-            await self.client.collect_stream(
+            response = await self.client.collect_stream(
                 messages=[
-                    {"role": "system", "content": sys_prompt},
+                    {"role": "system", "content": prompt_system},
                     {"role": "user", "content": prompt},
                 ],
-                model_role=ModelRole.PRO,
-                on_token=on_token,
-                on_reasoning=reasoning_display.on_reasoning,
+                model_role=role,
+                on_reasoning=display.on_reasoning,
             )
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            await stop_reasoning()
-            if report_printer:
-                report_printer.finish()
-            raise
-
-        await stop_reasoning()
-        if report_printer:
-            report_printer.finish()
-
-        full_content = strip_dsml("".join(buffer))
-        return self._parse_verdict(full_content)
+        finally:
+            await display.stop()
+        return self._parse_verdict(strip_dsml(response.get("content") or ""))
 
     def _parse_verdict(self, content: str) -> tuple[str, str, str]:
-        """Parse verdict JSON + body → (status, reason, body)."""
-        match = re.search(
-            r"```json\s*(\{.*?\})\s*```",
-            content,
-            re.DOTALL,
-        )
+        match = re.match(r"\s*```json\s*(\{.*?\})\s*```", content, re.DOTALL)
         if match:
             try:
-                verdict = json.loads(match.group(1))
-                if "status" in verdict and set(verdict.keys()) <= {"status", "reason"}:
-                    status = verdict.get("status", "complete")
-                    reason = verdict.get("reason", "")
-                    body = content[match.end() :].strip()
-                    return status, reason, body
-            except json.JSONDecodeError:
+                verdict = json.loads(match[1])
+                if (
+                    isinstance(verdict, dict)
+                    and set(verdict) <= {"status", "reason"}
+                    and verdict.get("status") in ("complete", "continue")
+                    and isinstance(verdict.get("reason", ""), str)
+                ):
+                    return (
+                        verdict["status"],
+                        verdict.get("reason", ""),
+                        content[match.end() :].strip(),
+                    )
+            except ValueError:
                 pass
-        return "complete", "", content
-
-    async def _force_final_report(
-        self,
-        original_request: str,
-        all_round_summaries: list[str],
-        on_token: Any = None,
-    ) -> str:
-        from deep_coder.display import StreamPrinter
-
-        history = "\n\n---\n\n".join(all_round_summaries)
-        prompt = (
-            f"Original request: {original_request}\n\n"
-            f"All iteration results:\n\n{history}\n\n"
-            "Max iterations reached. Provide a final report summarizing "
-            "what was accomplished and what remains incomplete."
-        )
-        self._ensure_prompt_cache()
-        sys_prompt = get_orchestrator_prompt(
-            self._cwd,
-            cached_coder_md=self._cached_coder_md,
-            cached_memories=self._cached_memories,
-        )
-        printer = StreamPrinter(
-            phase="reporting",
-            phase_detail="final report",
-        )
-        response = await self.client.collect_stream(
-            messages=[
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": prompt},
-            ],
-            model_role=ModelRole.PRO,
-            on_token=printer.on_token,
-        )
-        printer.finish()
-        return strip_dsml(response.get("content") or "")
+        return "unverified", "模型没有返回有效验收结论。", content
 
     async def compact(self, on_token: Any = None) -> str:
         """Compress conversation history using Flash model to free context space."""
@@ -762,8 +837,11 @@ class Orchestrator:
         return list(self.conversation)
 
     def import_conversation(self, messages: list[dict[str, Any]]) -> None:
+        self.clear_history()
         self.conversation = list(messages)
 
     def clear_history(self) -> None:
+        self.last_route = None
+        self.route_log.clear()
         self.conversation.clear()
         self.invalidate_prompt_cache()

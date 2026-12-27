@@ -6,6 +6,7 @@ from pathlib import Path
 
 from deep_coder.display import print_error, print_info
 from deep_coder.skills.base import Skill, SkillContext
+from deep_coder.tools.workspace import workspace_path
 
 
 class ExplainSkill(Skill):
@@ -26,7 +27,7 @@ class ExplainSkill(Skill):
 
         if not target:
             print_info("Explaining project overview...")
-            coder_md = Path(ctx.cwd) / "CODER.md"
+            coder_md = workspace_path(Path(ctx.cwd).resolve(), "CODER.md")
             if coder_md.exists():
                 content = coder_md.read_text(encoding="utf-8", errors="replace")
                 prompt = (
@@ -70,7 +71,7 @@ class ExplainSkill(Skill):
                     print_error(f"Invalid line number: {line_spec}")
                     return
 
-        file_path = Path(ctx.cwd) / file_part
+        file_path = workspace_path(Path(ctx.cwd).resolve(), file_part)
         if not file_path.exists():
             print_error(f"File not found: {file_part}")
             return

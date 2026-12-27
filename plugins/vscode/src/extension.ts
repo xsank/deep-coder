@@ -1,9 +1,12 @@
+import { randomBytes } from "crypto";
 import * as vscode from "vscode";
 import * as cp from "child_process";
+import { createInterface } from "readline";
 import { DeepCoderClient } from "./client";
 import { ChatPanelProvider } from "./chatPanel";
 import { StatusBar } from "./statusBar";
 
+const token = randomBytes(32).toString("hex");
 let client: DeepCoderClient;
 let statusBar: StatusBar;
 let chatProvider: ChatPanelProvider;
@@ -13,7 +16,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const config = vscode.workspace.getConfiguration("deep-coder");
   const port = config.get<number>("serverPort", 9120);
 
-  client = new DeepCoderClient("127.0.0.1", port);
+  const autoStart = config.get<boolean>("autoStartServer", true);
+  client = new DeepCoderClient("127.0.0.1", port,
+    autoStart ? token : process.env.DEEP_CODER_SERVER_TOKEN || token);
   statusBar = new StatusBar(client);
   chatProvider = new ChatPanelProvider(context.extensionUri, client);
 
@@ -21,7 +26,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
       ChatPanelProvider.viewType,
-      chatProvider
+      chatProvider, {webviewOptions:{retainContextWhenHidden:true}}
     )
   );
 
@@ -39,44 +44,44 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("deep-coder.review", () => {
+    vscode.commands.registerCommand("deep-coder.review", async () => {
+      await vscode.commands.executeCommand("deep-coder.chat.focus");
       client.sendCommand("/review");
     })
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("deep-coder.explain", () => {
+    vscode.commands.registerCommand("deep-coder.explain", async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor) {
-        vscode.window.showWarningMessage("No active editor");
+        vscode.window.showWarningMessage("请先打开文件。");
         return;
       }
       const selection = editor.document.getText(editor.selection);
       if (!selection) {
-        vscode.window.showWarningMessage("No text selected");
+        vscode.window.showWarningMessage("请先选中代码。");
         return;
       }
       const file = editor.document.fileName;
+      await vscode.commands.executeCommand("deep-coder.chat.focus");
       client.sendChat(
-        `Explain this code from ${file}:\n\`\`\`\n${selection}\n\`\`\``
+        `用简体中文解释这段代码，文件 ${file}:\n\`\`\`\n${selection}\n\`\`\``
       );
     })
   );
 
-  // Auto-start server
-  if (config.get<boolean>("autoStartServer", true)) {
+  if (autoStart) {
     startServer(config);
+  } else if (process.env.DEEP_CODER_SERVER_TOKEN) {
+    client.connect();
   }
-
-  // Connect WebSocket
-  setTimeout(() => client.connect(), 1000);
 }
 
 function startServer(
   config: vscode.WorkspaceConfiguration
 ): void {
   if (serverProcess) {
-    vscode.window.showInformationMessage("Deep Coder server is already running");
+    vscode.window.showInformationMessage("Deep Coder 服务已启动。");
     return;
   }
 
@@ -84,24 +89,41 @@ function startServer(
   const port = config.get<number>("serverPort", 9120);
   const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 
+  if (!cwd || !vscode.workspace.isTrusted) {
+    vscode.window.showWarningMessage("请先打开受信任的项目文件夹。");
+    return;
+  }
   try {
-    serverProcess = cp.spawn(pythonPath, ["--serve", "--port", String(port)], {
+    const child = cp.spawn(pythonPath, ["--serve", "--port", String(port)], {
       cwd: cwd,
-      stdio: "pipe",
+      stdio: ["ignore","pipe","pipe"],
+      env: {...process.env, DEEP_CODER_SERVER_TOKEN: client.token},
     });
 
-    serverProcess.on("error", (err) => {
+    serverProcess = child;
+    // Only send a credential after our own CLI has successfully bound the port.
+    const output = createInterface({input: child.stdout});
+    output.on("line", line => {
+      if (serverProcess === child && line === "DEEP_CODER_READY ws://127.0.0.1:" + port + "/ws") {
+        client.connect();
+      }
+    });
+    child.on("error", (err) => {
+      if (serverProcess !== child) return;
+      client.disconnect();
       vscode.window.showErrorMessage(
-        `Failed to start Deep Coder server: ${err.message}. ` +
-        `Make sure 'deep-coder' is installed (pip install deep-coder).`
+        `无法启动 Deep Coder 服务，${err.message}. ` +
+        `请检查是否安装了配套版本的 deep-coder-cli。`
       );
       serverProcess = null;
     });
 
-    serverProcess.on("exit", (code) => {
+    child.on("exit", (code) => {
+      if (serverProcess !== child) return;
+      client.disconnect();
       if (code !== 0 && code !== null) {
         vscode.window.showWarningMessage(
-          `Deep Coder server exited with code ${code}`
+          `Deep Coder 服务退出，请检查端口和配置。退出码 ${code}`
         );
       }
       serverProcess = null;
@@ -114,10 +136,8 @@ function startServer(
       }
     });
 
-    // Reconnect WebSocket after server starts
-    setTimeout(() => client.connect(), 2000);
     vscode.window.showInformationMessage(
-      `Deep Coder server starting on port ${port}...`
+      `正在启动 Deep Coder，端口 ${port}...`
     );
   } catch (err) {
     vscode.window.showErrorMessage(`Failed to start server: ${err}`);
@@ -125,12 +145,13 @@ function startServer(
 }
 
 function stopServer(): void {
+  client.disconnect();
   if (serverProcess) {
     serverProcess.kill();
     serverProcess = null;
-    vscode.window.showInformationMessage("Deep Coder server stopped");
+    vscode.window.showInformationMessage("Deep Coder 服务已关闭。");
   } else {
-    vscode.window.showInformationMessage("No server running");
+    vscode.window.showInformationMessage("当前没有运行中的服务。");
   }
 }
 

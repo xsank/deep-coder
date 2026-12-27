@@ -6,6 +6,7 @@ from pathlib import Path
 
 from deep_coder.display import print_error, print_info, print_warning
 from deep_coder.skills.base import Skill, SkillContext
+from deep_coder.tools.workspace import workspace_path
 
 
 class ReviewSkill(Skill):
@@ -25,7 +26,7 @@ class ReviewSkill(Skill):
         arg = arg.strip()
 
         if arg and arg != "staged":
-            file_path = Path(ctx.cwd) / arg
+            file_path = workspace_path(Path(ctx.cwd).resolve(), arg)
             if not file_path.exists():
                 print_error(f"File not found: {arg}")
                 return
@@ -48,6 +49,9 @@ class ReviewSkill(Skill):
         else:
             code, staged_diff, _ = await self._run_git("diff", "--cached", cwd=ctx.cwd)
             if not staged_diff.strip():
+                if arg == "staged":
+                    print_warning("没有可审查的暂存改动。")
+                    return
                 code, unstaged_diff, _ = await self._run_git("diff", cwd=ctx.cwd)
                 if not unstaged_diff.strip():
                     print_warning("No staged or unstaged changes to review.")
@@ -58,6 +62,9 @@ class ReviewSkill(Skill):
                 print_info("Reviewing staged changes...")
                 diff = staged_diff
 
+            if len(diff) > 60000:
+                print_warning("差异较长，仅审查前 60000 个字符。可通过 /review 文件名 分开检查。")
+                diff = diff[:60000]
             prompt = (
                 f"## Code Review Request\n\n"
                 f"Review the following git diff:\n\n"

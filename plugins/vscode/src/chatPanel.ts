@@ -16,6 +16,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     _context: vscode.WebviewViewResolveContext,
     _token: vscode.CancellationToken
   ): void {
+    this.disposable?.dispose();
     this.view = webviewView;
 
     webviewView.webview.options = {
@@ -30,6 +31,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // Forward webview messages to server
     webviewView.webview.onDidReceiveMessage((msg) => {
       switch (msg.type) {
+        case "ready":
+          webviewView.webview.postMessage({
+            type:"connection",status:this.client.connected ? "connected" : "disconnected"
+          });
+          break;
+        case "plan_approval_response":
+          this.client.sendPlanApproval(msg.id,msg.decision);
+          break;
         case "chat":
           this.client.sendChat(msg.message);
           break;
@@ -61,7 +70,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const nonce = getNonce();
 
     return `<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -74,14 +83,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   <div id="chat-container">
     <div id="messages"></div>
     <div id="status-bar">
-      <span id="status-text">Disconnected</span>
+      <span id="status-text">未连接</span>
       <span id="cost-text"></span>
     </div>
     <div id="input-area">
-      <textarea id="input" placeholder="Ask Deep Coder..." rows="2"></textarea>
+      <textarea id="input" placeholder="描述任务，Shift + Enter 换行" rows="2"></textarea>
       <div id="input-actions">
-        <button id="send-btn" title="Send (Enter)">Send</button>
-        <button id="cancel-btn" title="Cancel" class="secondary" style="display:none">Cancel</button>
+        <button id="send-btn" title="发送 (Enter)">发送</button>
+        <button id="cancel-btn" title="Cancel" class="secondary" style="display:none">取消</button>
       </div>
     </div>
   </div>

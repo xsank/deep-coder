@@ -6,9 +6,12 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
+from deep_coder.tools.shell import subprocess_env
+
 _SKIP_DIRS = frozenset(
     {
         ".git",
+        ".deep-coder",
         ".hg",
         ".svn",
         "node_modules",
@@ -62,6 +65,7 @@ async def _run_git(cwd: str, *args: str) -> tuple[int, str]:
     try:
         proc = await asyncio.create_subprocess_exec(
             "git",
+            env=subprocess_env(),
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -84,8 +88,12 @@ def _build_directory_tree(cwd: str, max_depth: int = 3) -> str:
             entries = sorted(path.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
         except PermissionError:
             return
-        dirs = [e for e in entries if e.is_dir() and e.name not in _SKIP_DIRS]
-        files = [e for e in entries if e.is_file() and not e.name.startswith(".")]
+        dirs = [
+            e for e in entries if not e.is_symlink() and e.is_dir() and e.name not in _SKIP_DIRS
+        ]
+        files = [
+            e for e in entries if not e.is_symlink() and e.is_file() and not e.name.startswith(".")
+        ]
         for f in files:
             if len(lines) >= _MAX_TREE_LINES:
                 lines.append(f"{prefix}...")

@@ -185,7 +185,7 @@ class TestSummarizeToolResult:
 
     def test_web_search(self):
         result = summarize_tool_result("web_search", "r1\n\nr2\n\nr3", True)
-        assert "2 results" in result
+        assert "3 results" in result
 
     def test_web_fetch(self):
         result = summarize_tool_result("web_fetch", "x" * 100, True)

@@ -38,9 +38,9 @@ class TestModelRegistry:
 
     def test_resolve_flash_alias(self):
         reg = ModelRegistry()
-        for alias in ["flash", "deepseek-flash", "deepseek-chat", "deepseek-reasoner"]:
+        for alias in ["flash", "deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner"]:
             info = reg.resolve(name=alias)
-            assert info.id == "deepseek-v4-flash"
+            assert info.id == "deepseek-flash"
 
     def test_resolve_by_role(self):
         reg = ModelRegistry()
@@ -73,7 +73,7 @@ class TestModelRegistry:
         assert len(models) == 2
         ids = {m.id for m in models}
         assert "deepseek-v4-pro" in ids
-        assert "deepseek-v4-flash" in ids
+        assert "deepseek-flash" in ids
 
     def test_get_registry_singleton(self):
         r1 = get_registry()

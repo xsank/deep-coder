@@ -2,10 +2,17 @@
 "use strict";
 
 const path = require("path");
+const webpack = require("webpack");
 
 /** @type {import('webpack').Configuration} */
 const config = {
   target: "node",
+  plugins: [
+    new webpack.DefinePlugin({
+      "process.env.WS_NO_BUFFER_UTIL": "true",
+      "process.env.WS_NO_UTF_8_VALIDATE": "true",
+    }),
+  ],
   mode: "none",
   entry: "./src/extension.ts",
   output: {

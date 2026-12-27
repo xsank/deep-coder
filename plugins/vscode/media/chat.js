@@ -16,7 +16,7 @@
   // --- Send message ---
   function sendMessage() {
     const text = inputEl.value.trim();
-    if (!text) return;
+    if (!text || streaming) return;
 
     if (text.startsWith("/")) {
       vscode.postMessage({ type: "command", command: text });
@@ -27,11 +27,12 @@
     appendUserMessage(text);
     inputEl.value = "";
     setStreaming(true);
+    showPlanning("等待响应…");
   }
 
   sendBtn.addEventListener("click", sendMessage);
   inputEl.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendMessage();
     }
@@ -39,11 +40,13 @@
 
   cancelBtn.addEventListener("click", () => {
     vscode.postMessage({ type: "cancel" });
-    setStreaming(false);
   });
 
   function setStreaming(v) {
     streaming = v;
+    if (!v) {
+      document.querySelectorAll(".approval button").forEach(button => button.disabled = true);
+    }
     sendBtn.style.display = v ? "none" : "";
     cancelBtn.style.display = v ? "" : "none";
   }
@@ -52,7 +55,7 @@
   function appendUserMessage(text) {
     const el = document.createElement("div");
     el.className = "message user";
-    el.innerHTML = `<div class="role">You</div><div class="content">${escapeHtml(text)}</div>`;
+    el.innerHTML = `<div class="role">我</div><div class="content">${escapeHtml(text)}</div>`;
     messagesEl.appendChild(el);
     scrollToBottom();
   }
@@ -67,13 +70,14 @@
     return currentAssistantEl.querySelector(".content");
   }
 
-  function finishAssistant() {
+  function finishAssistant(plain = false) {
     if (currentAssistantEl) {
       const content = currentAssistantEl.querySelector(".content");
-      if (content) {
+      if (content && !plain) {
         content.innerHTML = renderMarkdown(content.textContent || "");
       }
     }
+    planningEl?.remove();
     currentAssistantEl = null;
     planningEl = null;
     taskProgressEl = null;
@@ -82,13 +86,20 @@
   // --- Handle server messages ---
   window.addEventListener("message", (event) => {
     const msg = event.data;
+    if (msg.route || msg.mode) {
+      statusText.textContent = "已连接 · " + (msg.route || msg.mode);
+      statusText.title = msg.route || msg.mode;
+    }
     switch (msg.type) {
       case "connection":
+        statusText.title = "";
         if (msg.status === "connected") {
-          statusText.textContent = "Connected";
+          statusText.textContent = "已连接";
           statusText.className = "connected";
         } else {
-          statusText.textContent = "Disconnected";
+          statusText.textContent = "未连接";
+          finishAssistant();
+          setStreaming(false);
           statusText.className = "";
         }
         break;
@@ -105,16 +116,24 @@
         updateTaskProgress(msg.task_id, msg.status, msg.detail);
         break;
 
+      case "plan_approval":
+        showApproval(msg.id, "执行计划", [msg.route, msg.description, ...msg.tasks.map(t =>
+          t.id + " · " + t.desc + (t.deps?.length ? "（依赖 " + t.deps.join(", ") + "）" : "")
+        )].filter(Boolean).join("\n"), true);
+        break;
+      case "busy":
+        appendError(msg.message);
+        break;
       case "approval":
         showApproval(msg.id, msg.tool, msg.arguments);
         break;
 
       case "diff":
-        showDiff(msg.file, msg.old, msg.new);
+        showDiff(msg.file, msg.patch);
         break;
 
       case "cost":
-        costText.textContent = `$${msg.cost.toFixed(4)}`;
+        costText.textContent = `估算 ¥${msg.cost.toFixed(6)}`;
         break;
 
       case "done":
@@ -124,12 +143,16 @@
             content.textContent = msg.content;
           }
         }
-        finishAssistant();
+        if (msg.plain && currentAssistantEl) {
+          currentAssistantEl.querySelector(".content").style.whiteSpace = "pre-wrap";
+        }
+        finishAssistant(msg.plain === true);
         setStreaming(false);
         scrollToBottom();
         break;
 
       case "error":
+        finishAssistant();
         appendError(msg.message);
         setStreaming(false);
         break;
@@ -140,7 +163,7 @@
     if (!planningEl) {
       planningEl = document.createElement("div");
       planningEl.className = "planning";
-      planningEl.innerHTML = `<div class="label">PLANNING (Pro)</div><div class="reasoning"></div>`;
+      planningEl.innerHTML = `<div class="label">Deep Coder</div><div class="reasoning"></div>`;
       messagesEl.appendChild(planningEl);
     }
     const r = planningEl.querySelector(".reasoning");
@@ -167,12 +190,12 @@
       messagesEl.appendChild(taskProgressEl);
     }
 
-    let taskEl = taskProgressEl.querySelector(`[data-task="${taskId}"]`);
+    let taskEl = Array.from(taskProgressEl.children).find(el => el.dataset.task === taskId);
     if (!taskEl) {
       taskEl = document.createElement("div");
       taskEl.className = "task-item pending";
       taskEl.setAttribute("data-task", taskId);
-      taskEl.innerHTML = `<span class="icon">○</span><span class="task-id">${taskId}</span><span class="detail">waiting</span>`;
+      taskEl.innerHTML = `<span class="icon">○</span><span class="task-id">${escapeHtml(taskId)}</span><span class="detail">等待执行</span>`;
       taskProgressEl.appendChild(taskEl);
     }
 
@@ -183,65 +206,51 @@
     scrollToBottom();
   }
 
-  function showApproval(id, tool, args) {
-    let argsDisplay = "";
-    try {
-      const parsed = JSON.parse(args);
-      if (tool === "exec_shell") {
-        argsDisplay = parsed.command || args;
-      } else if (parsed.file_path) {
-        argsDisplay = parsed.file_path;
-      } else {
-        argsDisplay = args.substring(0, 100);
-      }
-    } catch {
-      argsDisplay = args.substring(0, 100);
-    }
-
+  function showApproval(id, tool, args, plan = false) {
+    setStreaming(true);
+    planningEl?.remove();
+    planningEl = null;
     const el = document.createElement("div");
     el.className = "approval";
-    el.innerHTML = `
-      <div class="tool-name">Approval: ${escapeHtml(tool)}</div>
-      <div class="args">${escapeHtml(argsDisplay)}</div>
-      <div class="actions">
-        <button class="approve-btn" onclick="handleApproval('${id}', true, this)">Approve</button>
-        <button class="deny-btn" onclick="handleApproval('${id}', false, this)">Deny</button>
-      </div>
-    `;
+    el.innerHTML = '<div class="tool-name"></div><div class="args"></div><div class="actions"></div>';
+    el.querySelector(".tool-name").textContent = "请确认 · " + tool;
+    let text = args;
+    if (!plan) {
+      try { text = JSON.stringify(JSON.parse(args), null, 2); } catch {}
+    }
+    el.querySelector(".args").textContent = text;
+    const actions = el.querySelector(".actions");
+    for (const approved of [true, false]) {
+      const button = document.createElement("button");
+      button.className = approved ? "approve-btn" : "deny-btn";
+      button.textContent = approved ? "同意" : "拒绝";
+      button.addEventListener("click", () => {
+        vscode.postMessage(plan
+          ? {type:"plan_approval_response", id, decision:approved ? "yes" : "no"}
+          : {type:"approval_response", id, approved});
+        actions.textContent = approved ? "已同意" : "已拒绝";
+      });
+      actions.appendChild(button);
+    }
     messagesEl.appendChild(el);
     scrollToBottom();
   }
 
-  // Global handler for approval buttons
-  window.handleApproval = function (id, approved, btn) {
-    vscode.postMessage({ type: "approval_response", id, approved });
-    const actions = btn.closest(".actions");
-    actions.innerHTML = approved
-      ? '<span style="color:var(--vscode-terminal-ansiGreen)">Approved</span>'
-      : '<span style="color:var(--vscode-terminal-ansiRed)">Denied</span>';
-  };
-
-  function showDiff(file, oldContent, newContent) {
-    // Simple line-level diff display
+  function showDiff(file, patch) {
     const el = document.createElement("div");
     el.className = "diff-block";
-
-    let html = `<div class="diff-header">⏺ ${escapeHtml(file)}</div>`;
-    if (oldContent && newContent) {
-      const oldLines = oldContent.split("\n");
-      const newLines = newContent.split("\n");
-      // Show only changed lines (simplified)
-      const maxLines = Math.max(oldLines.length, newLines.length);
-      for (let i = 0; i < maxLines && i < 50; i++) {
-        if (i < oldLines.length && oldLines[i] !== (newLines[i] || "")) {
-          html += `<div class="diff-line removed">- ${escapeHtml(oldLines[i])}</div>`;
-        }
-        if (i < newLines.length && newLines[i] !== (oldLines[i] || "")) {
-          html += `<div class="diff-line added">+ ${escapeHtml(newLines[i])}</div>`;
-        }
-      }
+    const header = document.createElement("div");
+    header.className = "diff-header";
+    header.textContent = file;
+    el.appendChild(header);
+    for (const line of (patch || "内容无变化").split("\n")) {
+      const row = document.createElement("div");
+      row.className = "diff-line";
+      if (line.startsWith("-")) row.classList.add("removed");
+      if (line.startsWith("+")) row.classList.add("added");
+      row.textContent = line;
+      el.appendChild(row);
     }
-    el.innerHTML = html;
     messagesEl.appendChild(el);
     scrollToBottom();
   }
@@ -249,7 +258,7 @@
   function appendError(message) {
     const el = document.createElement("div");
     el.className = "message assistant";
-    el.innerHTML = `<div class="role" style="color:var(--vscode-terminal-ansiRed)">Error</div><div class="content">${escapeHtml(message)}</div>`;
+    el.innerHTML = `<div class="role" style="color:var(--vscode-terminal-ansiRed)">错误</div><div class="content">${escapeHtml(message)}</div>`;
     messagesEl.appendChild(el);
     scrollToBottom();
   }
@@ -267,11 +276,12 @@
 
   function renderMarkdown(text) {
     // Simple markdown: code blocks, inline code, bold, lists
-    return text
+    return escapeHtml(text)
       .replace(/```(\w*)\n([\s\S]*?)```/g, '<pre><code>$2</code></pre>')
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/^- (.+)$/gm, "<li>$1</li>")
       .replace(/\n/g, "<br>");
   }
+  vscode.postMessage({type:"ready"});
 })();

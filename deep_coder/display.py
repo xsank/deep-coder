@@ -20,6 +20,7 @@ from rich.theme import Theme
 
 if TYPE_CHECKING:
     from deep_coder.client import UsageStats
+    from deep_coder.config import Config
 
 THEME = Theme(
     {
@@ -37,163 +38,37 @@ THEME = Theme(
 console = Console(theme=THEME)
 
 
-def print_banner() -> None:
-    """Print a geek-style cyberpunk splash screen for Deep Coder."""
-    import platform
+def print_banner(config: Config) -> None:
+    from urllib.parse import urlparse
 
     from deep_coder import __version__
 
-    term_w, _ = shutil.get_terminal_size((80, 24))
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # PHASE 1: BOOT SEQUENCE
-    # ═══════════════════════════════════════════════════════════════════════════
-    _boot_sequence(__version__, platform, term_w)
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # PHASE 2: MAIN BANNER
-    # ═══════════════════════════════════════════════════════════════════════════
-    banner = Text()
-
-    # ── ASCII art title ───────────────────────────────────────────────────────
-    title = r"""
-   ██████╗ ███████╗███████╗██████╗      ██████╗ ██████╗ ██████╗ ███████╗██████╗
-   ██╔══██╗██╔════╝██╔════╝██╔══██╗    ██╔════╝██╔═══██╗██╔══██╗██╔════╝██╔══██╗
-   ██║  ██║█████╗  █████╗  ██████╔╝    ██║     ██║   ██║██║  ██║█████╗  ██████╔╝
-   ██║  ██║██╔══╝  ██╔══╝  ██╔═══╝     ██║     ██║   ██║██║  ██║██╔══╝  ██╔══██╗
-   ██████╔╝███████╗███████╗██║         ╚██████╗╚██████╔╝██████╔╝███████╗██║  ██║
-   ╚═════╝ ╚══════╝╚══════╝╚═╝          ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝
-"""  # noqa: E501
-    banner.append(title, style="bold bright_cyan")
-
-    # ── Tagline ───────────────────────────────────────────────────────────────
-    banner.append("  ── ", style="dim")
-    banner.append("Powered by DeepSeek V4  ·  ", style="cyan")
-    banner.append(f"v{__version__}", style="bold bright_cyan")
-    banner.append("  ·  ", style="cyan")
-    banner.append("[THE MOST COST-EFFECTIVE CODE ASSISTANT]", style="bold yellow")
-    banner.append("  ──\n\n", style="dim")
-
-    # ── Architecture diagram ──────────────────────────────────────────────────
-    _append_arch_diagram(banner)
-
-    # ── Quick reference ───────────────────────────────────────────────────────
-    _append_quickref(banner)
-
-    # ── Status line ───────────────────────────────────────────────────────────
-    banner.append("  ")
-    banner.append("READY", style="bold green")
-    banner.append("  ·  ", style="dim")
-    banner.append("type your query or /help for commands", style="dim")
-    banner.append("\n")
-
-    console.print(
-        Panel(
-            banner,
-            border_style="bright_cyan",
-            padding=(1, 3),
-            title="[bold bright_cyan]◈ DEEP CODER ◈[/bold bright_cyan]",
-            subtitle="[dim]boot sequence complete ✓[/dim]",
-        )
+    agent = config.agent
+    text = Text()
+    text.append(f"Deep Coder  v{__version__}    ", style="bold bright_cyan")
+    text.append(f"{urlparse(config.model.base_url).hostname}\n", style="dim")
+    text.append(
+        f"{agent.routing_mode} · {config.model.flash_model} / {config.model.pro_model}"
+        f" · 最大并发 {agent.max_workers}\n"
     )
-
-
-def _boot_sequence(__version__: str, platform, term_w: int) -> None:
-    """Clean boot sequence — aligned status lines, no box borders."""
-    import random
-
-    sn = f"DS-{random.randint(9000, 9999)}-{random.randint(1000, 9999)}"
-
-    BOOT_LINES = [
-        ("", 0.02),
-        ("[bold yellow]  Initializing...[/]", 0.06),
-        ("", 0.02),
-        ("  [green]✓[/] Orchestrator Core   [dim]Pro V4[/]         [bold green]online[/]", 0.04),
-        ("  [green]✓[/] Worker Swarm        [dim]Flash V4 ×5[/]    [bold green]online[/]", 0.04),
-        ("  [green]✓[/] Tool Registry       [dim]19 tools[/]       [bold green]loaded[/]", 0.03),
-        ("  [green]✓[/] Skill Registry      [dim]9 skills[/]       [bold green]loaded[/]", 0.03),
-        ("  [green]✓[/] API Connection      [dim]deepseek.com[/]   [bold green]connected[/]", 0.04),
-        ("", 0.03),
-        (
-            f"  [bold green]Ready.[/]  [dim]{platform.system()} {platform.machine()}  ·  {sn}[/]",
-            0.05,
-        ),
-        ("", 0.04),
-    ]
-
-    for line, delay in BOOT_LINES:
-        console.print(line, highlight=False)
-        if delay > 0.01:
-            time.sleep(delay)
-
-
-def _append_arch_diagram(banner: Text) -> None:
-    """Append a single-line architecture flow to the banner."""
-    banner.append("  ARCHITECTURE ", style="bold bright_yellow")
-    banner.append("─" * 50, style="dim")
-    banner.append("\n\n")
-
-    banner.append("  ")
-    banner.append("Pro V4", style="bold blue")
-    banner.append(" ── plan ──▶ ", style="dim")
-    banner.append("Flash V4 Workers", style="bold green")
-    banner.append(" (parallel)", style="dim")
-    banner.append(" ── verify ──▶ ", style="dim")
-    banner.append("Pro V4", style="bold blue")
-    banner.append(" Summary", style="dim")
-    banner.append("\n\n")
-
-
-def _append_quickref(banner: Text) -> None:
-    """Append quick reference commands in a clean grid."""
-    banner.append("  COMMANDS ", style="bold bright_yellow")
-    banner.append("─" * 54, style="dim")
-    banner.append("\n\n")
-
-    rows = [
-        [
-            ("/help", "commands"),
-            ("/review", "AI review"),
-            ("/commit", "commit msg"),
-            ("/fix", "auto-fix"),
-        ],
-        [
-            ("/think", "reasoning"),
-            ("/explain", "explain"),
-            ("/pr", "PR desc"),
-            ("/test", "run tests"),
-        ],
-        [("/remember", "save note"), ("/memory", "manage")],
-    ]
-
-    col_w = 19
-    for row in rows:
-        banner.append("  ")
-        for cmd, desc in row:
-            banner.append(cmd, style="bold white")
-            desc_text = f" {desc}"
-            banner.append(desc_text, style="dim")
-            pad = col_w - len(cmd) - len(desc_text)
-            if pad > 0:
-                banner.append(" " * pad)
-        banner.append("\n")
-    banner.append("\n")
+    text.append("/help 帮助    /cost 用量    /diff 改动    /exit 退出", style="dim")
+    console.print(Panel(text, border_style="cyan", expand=False))
 
 
 def print_error(message: str) -> None:
-    console.print(f"[error]Error:[/error] {message}")
+    console.print(Text("错误  " + message, style="error"))
 
 
 def print_warning(message: str) -> None:
-    console.print(f"[warning]Warning:[/warning] {message}")
+    console.print(Text("提示  " + message, style="warning"))
 
 
 def print_info(message: str) -> None:
-    console.print(f"[info]{message}[/info]")
+    console.print(Text(message, style="info"))
 
 
 def print_success(message: str) -> None:
-    console.print(f"[success]{message}[/success]")
+    console.print(Text(message, style="success"))
 
 
 def print_tool_call(tool_name: str, status: str = "calling") -> None:
@@ -463,7 +338,8 @@ class ReasoningStreamDisplay:
 
     MAX_DISPLAY_CHARS = 200
 
-    def __init__(self, phase: str = "planning") -> None:
+    def __init__(self, phase: str = "planning", model: str = "Pro") -> None:
+        self._model = model
         self._phase = phase
         self._start = 0.0
         self._buffer: list[str] = []
@@ -474,7 +350,8 @@ class ReasoningStreamDisplay:
     def _render(self) -> Text:
         elapsed = time.monotonic() - self._start
         t = _format_elapsed(elapsed)
-        color, model = _PHASE_STYLES.get(self._phase, ("cyan", "Pro"))
+        color, _ = _PHASE_STYLES.get(self._phase, ("cyan", "Pro"))
+        model = self._model
 
         line = Text()
         line.append("\n  ")
@@ -534,7 +411,8 @@ class ReasoningStreamDisplay:
             self._live = None
         elapsed = time.monotonic() - self._start
         t = _format_elapsed(elapsed)
-        color, model = _PHASE_STYLES.get(self._phase, ("cyan", "Pro"))
+        color, _ = _PHASE_STYLES.get(self._phase, ("cyan", "Pro"))
+        model = self._model
         int_s = " [yellow]interrupted[/yellow]" if interrupted else ""
         console.print(
             f"\n  [{color}]●[/{color}] [bold]{self._phase.upper()}[/bold]"
@@ -544,14 +422,11 @@ class ReasoningStreamDisplay:
 
 def print_plan_summary(plan_desc: str, tasks: list[dict[str, str]]) -> None:
     """Print a compact plan overview — one line per task, no box."""
-    console.print(f"    [dim]{plan_desc}[/dim]")
+    console.print(Text("    " + plan_desc, style="dim"))
     for i, t in enumerate(tasks):
-        is_last = i == len(tasks) - 1
-        branch = "└─" if is_last else "├─"
-        deps = ""
-        if t.get("deps"):
-            deps = f" [dim](← {', '.join(t['deps'])})[/dim]"
-        console.print(f"    [dim]{branch}[/dim] [cyan]{t['id']}[/cyan] {t['desc']}{deps}")
+        branch = "└─" if i == len(tasks) - 1 else "├─"
+        deps = f" (← {', '.join(t['deps'])})" if t.get("deps") else ""
+        console.print(f"    {branch} {t['id']} {t['desc']}{deps}", markup=False)
 
 
 def summarize_tool_args(tool_name: str, arguments_json: str) -> str:
@@ -562,6 +437,8 @@ def summarize_tool_args(tool_name: str, arguments_json: str) -> str:
         return ""
     if tool_name in (
         "read_file",
+        "ocr",
+        "parse_document",
         "write_file",
         "edit_file",
         "multi_edit_file",
@@ -592,7 +469,7 @@ def summarize_tool_args(tool_name: str, arguments_json: str) -> str:
     if tool_name == "git_checkout":
         return args.get("branch", "")
     if tool_name == "web_search":
-        return args.get("query", "")[:50]
+        return (args.get("query") or args.get("image_url", ""))[:50]
     if tool_name == "web_fetch":
         from urllib.parse import urlparse
 
@@ -624,8 +501,10 @@ def summarize_tool_result(
             return "error"
         return "ok"
     if tool_name == "web_search":
-        n = content.count("\n\n")
-        return f"{n} results" if n > 0 else "0 results"
+        n = content.count("\n\n") + 1 if content and content != "No results" else 0
+        return f"{n} results"
+    if tool_name in ("ocr", "parse_document"):
+        return f"{len(content)} 字符"
     if tool_name == "web_fetch":
         return f"{len(content)} chars"
     return "ok"
@@ -636,7 +515,8 @@ class TaskProgressDisplay:
 
     REFRESH_PER_SECOND = 4
 
-    def __init__(self, detail: str = "") -> None:
+    def __init__(self, detail: str = "", model: str = "Flash") -> None:
+        self.model = model
         self._task_states: dict[str, dict[str, str]] = {}
         self._task_tool_history: dict[str, list[dict[str, str]]] = {}
         self._task_start_times: dict[str, float] = {}
@@ -657,7 +537,7 @@ class TaskProgressDisplay:
         result.append("  ")
         result.append("●", style="bold yellow")
         result.append(" EXECUTING", style="bold")
-        result.append(" (Flash)", style="dim")
+        result.append(f" ({self.model})", style="dim")
         if self._detail:
             result.append(f"  {self._detail}", style="dim")
         result.append(f"{dots:<3s}", style="dim")
@@ -838,7 +718,7 @@ class TaskProgressDisplay:
         detail_s = f"  [dim]{self._detail}[/dim]" if self._detail else ""
         console.print(
             f"\n  [yellow]●[/yellow] [bold]EXECUTING[/bold]"
-            f" [dim](Flash)[/dim]{detail_s}  [dim]{t}[/dim]"
+            f" [dim]({self.model})[/dim]{detail_s}  [dim]{t}[/dim]"
         )
         for tid, state in self._task_states.items():
             status = state.get("status", "pending")
@@ -872,43 +752,25 @@ def print_help() -> None:
 
 def print_help_extended() -> None:
     help_text = """
-**Skills:**
-- `/review [file|staged]` — AI code review for staged changes or a file
-- `/commit [hint]`   — Generate smart commit message and commit
-- `/test [command]`   — Run tests (auto-detect) and analyze failures
-- `/fix <error>`      — Analyze error message and fix root cause
-- `/think <question>` — Deep reasoning for architecture/design questions
-- `/pr [base]`        — Generate PR title and description from branch diff
-- `/explain [file:lines]` — Explain code, file, or project overview
-- `/remember <text>` — Save a memory (preference, feedback, reference, note)
-- `/memory [list|search|delete|show]` — Manage saved memories
+**开发**
+- `/review [文件|staged]` 审查改动 · `/commit [提示]` 生成提交说明并确认
+- `/test [命令]` 运行测试 · `/fix <错误>` 分析并修复问题
+- `/think <问题>` 深入讨论 · `/pr [分支]` 生成 PR 说明
+- `/explain [文件:行号]` 解释代码 · `/init` 生成 CODER.md
 
-**Session:**
-- `/clear`     — Clear conversation history and file snapshots
-- `/compact`   — Compress conversation history to free context space
-- `/cost`      — Show token usage and estimated cost
-- `/save [name]` — Save current session for later
-- `/resume [name]` — Resume a saved session (no arg = list sessions)
+**DeepSeek 工具**
+- `/search 关键词` 搜索网页 · `/images 关键词或图片网址` 搜图 · `/fetch 网址` 读取网页
+- `/ocr 文件` 识别原文 · `/parse 文件 -- 问题` 文档问答 · 在路径前加 `--layout` 保留图文布局
+- 启动时用 `--web` 启用搜索和抓取，`--documents` 启用文件上传。工具按次或按页收费。
 
-**Code:**
-- `/diff`      — Show all file changes made in this session
-- `/undo`      — Revert the last file modification
-- `/init`      — Scan project and generate CODER.md
-
-**Settings:**
-- `/config`    — Show current configuration
-- `/model`     — Show model information
-
-**General:**
-- `/help`      — Show this help message
-- `/exit`      — Exit Deep Coder
-
-**Shell:**
-- `! <command>` — Run a shell command inline (e.g. `! ls -la`, `! git status`)
-
-**Tips:**
-- Multi-line input: press Escape then Enter
-- Interrupt generation: Ctrl+C
+**会话与操作**
+- `/mode [auto|economy|quality]` 查询或切换路由 · `/model` 上次选择和原因
+- `/cost` 用量与人民币估算 · `/config` 配置
+- `/diff` 文件工具的累计改动 · `/undo` 撤销最后一次文件工具修改
+- `/save [名称]` 保存对话 · `/resume [名称]` 列出或恢复对话
+- `/compact` 压缩上下文 · `/clear` 清除对话和撤销记录
+- `/remember <文本>` 保存记忆 · `/memory` 管理记忆
+- `! 命令` 本机执行 · `/exit` 退出 · Esc 后按 Enter 换行 · Ctrl+C 中断
 """
     console.print(Markdown(help_text))
 

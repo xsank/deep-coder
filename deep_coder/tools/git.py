@@ -7,6 +7,7 @@ import os
 from typing import Any
 
 from deep_coder.tools.base import Tool, ToolResult
+from deep_coder.tools.shell import subprocess_env
 
 
 class _GitBaseTool(Tool):
@@ -15,6 +16,7 @@ class _GitBaseTool(Tool):
     async def _run_git(self, *args: str, cwd: str | None = None) -> tuple[int, str, str]:
         proc = await asyncio.create_subprocess_exec(
             "git",
+            env=subprocess_env(),
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -225,7 +227,7 @@ class GitCommitTool(_GitBaseTool):
     def description(self) -> str:
         return (
             "Stage files and create a git commit. "
-            "Specify files to stage, or use all=true to stage all changes."
+            "Specify files to stage, or use all=true for tracked changes only."
         )
 
     @property
@@ -244,7 +246,7 @@ class GitCommitTool(_GitBaseTool):
                 },
                 "all": {
                     "type": "boolean",
-                    "description": "Stage all tracked changes (git add -A). Default: false.",
+                    "description": "Stage tracked changes only (git add -u). Default: false.",
                 },
             },
             "required": ["message"],
@@ -258,9 +260,9 @@ class GitCommitTool(_GitBaseTool):
         **_: Any,
     ) -> ToolResult:
         if all:
-            code, _, err = await self._run_git("add", "-A")
+            code, _, err = await self._run_git("add", "-u", "--", ".")
         elif files:
-            code, _, err = await self._run_git("add", *files)
+            code, _, err = await self._run_git("--literal-pathspecs", "add", "--", *files)
         else:
             return ToolResult.error("Specify files to stage or use all=true.")
         if code != 0:

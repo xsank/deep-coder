@@ -29,7 +29,7 @@ BADGE_TEMPLATE = """\
 def get_coverage(path: str = "coverage.xml") -> int:
     tree = ET.parse(path)
     rate = float(tree.getroot().get("line-rate", "0"))
-    return int(rate * 100)
+    return round(rate * 100)
 
 
 def get_color(pct: int) -> str:

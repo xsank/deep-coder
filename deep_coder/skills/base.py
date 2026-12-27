@@ -7,6 +7,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
+from deep_coder.tools.shell import subprocess_env
+
 if TYPE_CHECKING:
     from deep_coder.agent.orchestrator import Orchestrator
     from deep_coder.client import DeepSeekClient
@@ -54,6 +56,7 @@ class Skill(ABC):
     async def _run_git(self, *args: str, cwd: str | None = None) -> tuple[int, str, str]:
         proc = await asyncio.create_subprocess_exec(
             "git",
+            env=subprocess_env(),
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -72,22 +75,11 @@ class Skill(ABC):
         cwd: str | None = None,
         timeout: int = 120,
     ) -> tuple[int, str, str]:
-        proc = await asyncio.create_subprocess_shell(
-            cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=cwd,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        except asyncio.TimeoutError:
-            proc.kill()
-            return 1, "", f"Command timed out after {timeout}s"
-        return (
-            proc.returncode or 0,
-            stdout.decode("utf-8", errors="replace"),
-            stderr.decode("utf-8", errors="replace"),
-        )
+        from deep_coder.tools.shell import ExecShellTool
+
+        result = await ExecShellTool().execute(command=cmd, cwd=cwd, timeout=timeout)
+        code = (result.metadata or {}).get("exit_code", 1)
+        return (code, result.content, "") if result.success else (code, "", result.content)
 
     async def _stream_to_console(
         self,
@@ -106,17 +98,15 @@ class Skill(ABC):
                 on_token=printer.on_token,
             )
         else:
-            from deep_coder.models import ModelRole
-
             response = await ctx.client.collect_stream(
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are Deep Coder, an expert software engineer.",
+                        "content": "你是 Deep Coder，默认用简体中文回答，保留代码和技术标识符。",
                     },
                     {"role": "user", "content": prompt},
                 ],
-                model_role=ModelRole.PRO,
+                model_role=ctx.orchestrator.route_skill(self.name, prompt),
                 on_token=printer.on_token,
             )
             result = response.get("content") or ""

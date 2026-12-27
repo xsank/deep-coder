@@ -89,7 +89,8 @@ class TestGitToolProperties:
 
 
 class TestGitStatusTool:
-    async def test_clean_repo(self, git_repo):
+    async def test_clean_repo(self, git_repo, monkeypatch):
+        monkeypatch.chdir(git_repo)
         tool = GitStatusTool()
         result = await tool.execute()
         assert result.success
@@ -172,15 +173,18 @@ class TestGitCommitTool:
             os.chdir(old_cwd)
 
     async def test_commit_with_all(self, git_repo):
-        path = os.path.join(git_repo, "new.txt")
-        with open(path, "w") as f:
-            f.write("new")
+        with open(os.path.join(git_repo, "README.md"), "w") as f:
+            f.write("updated")
+        with open(os.path.join(git_repo, ".env"), "w") as f:
+            f.write("fixture")
         old_cwd = os.getcwd()
         os.chdir(git_repo)
         try:
             tool = GitCommitTool()
-            result = await tool.execute(message="add new file", all=True)
+            result = await tool.execute(message="update tracked", all=True)
             assert result.success
+            code, out, _ = await tool._run_git("status", "--short")
+            assert code == 0 and "?? .env" in out
         finally:
             os.chdir(old_cwd)
 

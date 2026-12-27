@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from deep_coder.tools.base import Tool, ToolResult
+from deep_coder.tools.workspace import visible
 
 
 class ReadFileTool(Tool):
@@ -211,7 +212,7 @@ class ListFilesTool(Tool):
         if not dir_path.is_dir():
             return ToolResult.error(f"Not a directory: {dir_path}")
         try:
-            files = sorted(dir_path.glob(pattern))
+            files = sorted(f for f in dir_path.glob(pattern) if visible(dir_path, f))
             entries = []
             for f in files[:2000]:
                 rel = f.relative_to(dir_path)
@@ -232,7 +233,7 @@ class DeleteFileTool(Tool):
 
     @property
     def description(self) -> str:
-        return "Delete a file or empty directory."
+        return "Delete a regular text file."
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -271,7 +272,7 @@ class MoveFileTool(Tool):
 
     @property
     def description(self) -> str:
-        return "Move or rename a file or directory."
+        return "Move a regular text file to a new path."
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -284,7 +285,7 @@ class MoveFileTool(Tool):
                 },
                 "destination": {
                     "type": "string",
-                    "description": "Destination path (new name or directory).",
+                    "description": "New file path (must not exist).",
                 },
             },
             "required": ["source", "destination"],
@@ -383,7 +384,7 @@ class MultiEditFileTool(Tool):
             old = edit["old_string"]
             new = edit["new_string"]
             count = content.count(old)
-            if count > 1:
+            if count != 1:
                 return ToolResult.error(
                     f"old_string found {count} times (edit #{applied + 1}). "
                     "Provide more context to make it unique. No changes applied."

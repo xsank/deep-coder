@@ -65,16 +65,28 @@ class MemoryStore:
         slug = slug.strip("-")
         return slug[:64] or "memory"
 
+    @staticmethod
+    def _safe_dir(directory: Path) -> bool:
+        return not directory.is_symlink() and not directory.parent.is_symlink()
+
     def save(self, memory: Memory, local: bool = True) -> Path:
         directory = self._local_dir if (local and self._local_dir) else self._global_dir
+        if not memory.id or Path(memory.id).name != memory.id or not self._safe_dir(directory):
+            raise ValueError("记忆文件名或目录无效")
+        for name in (f"{memory.id}.md", "MEMORY.md"):
+            target = directory / name
+            if target.is_symlink() or (target.exists() and target.stat().st_nlink > 1):
+                raise ValueError("请使用普通记忆文件")
         directory.mkdir(parents=True, exist_ok=True)
         path = self._write_memory_file(memory, directory)
         self._rebuild_index(directory)
         return path
 
     def delete(self, memory_id: str) -> bool:
+        if not memory_id or Path(memory_id).name != memory_id:
+            return False
         for d in [self._local_dir, self._global_dir]:
-            if not d:
+            if not d or not self._safe_dir(d):
                 continue
             path = d / f"{memory_id}.md"
             if path.is_file():
@@ -84,8 +96,10 @@ class MemoryStore:
         return False
 
     def get(self, memory_id: str) -> Optional[Memory]:
+        if not memory_id or Path(memory_id).name != memory_id:
+            return None
         for d in [self._local_dir, self._global_dir]:
-            if not d:
+            if not d or not self._safe_dir(d):
                 continue
             path = d / f"{memory_id}.md"
             if path.is_file():
@@ -130,7 +144,7 @@ class MemoryStore:
         return "\n".join(parts) if parts else None
 
     def _rebuild_index(self, directory: Path) -> None:
-        if not directory or not directory.is_dir():
+        if not directory or not self._safe_dir(directory) or not directory.is_dir():
             return
         memories = self._list_directory(directory)
         lines = ["# Memories\n"]
@@ -141,12 +155,16 @@ class MemoryStore:
                 lines.append(f"| {m.type.value} | {m.name} | {m.description} |")
         else:
             lines.append("No memories saved yet.")
-        (directory / "MEMORY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        index = directory / "MEMORY.md"
+        if not index.is_symlink() and (not index.exists() or index.stat().st_nlink == 1):
+            index.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def _read_memory_file(self, path: Path) -> Optional[Memory]:
         try:
+            if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
+                return None
             text = path.read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeError):
             return None
         match = _FRONTMATTER_RE.match(text)
         if not match:
@@ -186,7 +204,7 @@ class MemoryStore:
         directory: Optional[Path],
         source: str = "local",
     ) -> list[Memory]:
-        if not directory or not directory.is_dir():
+        if not directory or not self._safe_dir(directory) or not directory.is_dir():
             return []
         result: list[Memory] = []
         for path in sorted(directory.glob("*.md")):

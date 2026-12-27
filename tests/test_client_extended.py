@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from deep_coder.client import (
-    DEFAULT_COST,
+    BEIJING,
     DeepSeekClient,
     UsageStats,
     strip_dsml,
@@ -94,20 +95,24 @@ class TestUsageStats:
 
     def test_estimated_cost_known_model(self):
         stats = UsageStats()
-        cost = stats.estimated_cost("deepseek-v4-pro", 1_000_000, 1_000_000)
-        expected = 2.0 + 8.0
+        cost = stats.estimated_cost(
+            "deepseek-v4-pro", 1_000_000, 1_000_000, at=datetime(2026, 12, 21, 9, tzinfo=BEIJING)
+        )
+        expected = 9 + 27
         assert cost == expected
 
     def test_estimated_cost_flash(self):
         stats = UsageStats()
-        cost = stats.estimated_cost("deepseek-v4-flash", 1_000_000, 1_000_000)
-        expected = 0.5 + 2.0
+        cost = stats.estimated_cost(
+            "deepseek-v4-flash", 1_000_000, 1_000_000, at=datetime(2026, 12, 27, 9, tzinfo=BEIJING)
+        )
+        expected = 1 + 4
         assert cost == expected
 
     def test_estimated_cost_unknown_model(self):
         stats = UsageStats()
         cost = stats.estimated_cost("unknown-model", 1_000_000, 1_000_000)
-        expected = DEFAULT_COST["input"] + DEFAULT_COST["output"]
+        expected = 0
         assert cost == expected
 
     def test_total_cost(self):
@@ -167,7 +172,7 @@ class TestDeepSeekClientInit:
 class TestDeepSeekClientChat:
     @pytest.fixture
     def client(self):
-        config = Config()
+        config = Config(model=ModelConfig(api_key="local-only"))
         return DeepSeekClient(config)
 
     async def test_chat_builds_kwargs(self, client):
@@ -300,14 +305,15 @@ class TestDeepSeekClientChat:
             messages=[{"role": "user", "content": "hi"}],
         )
 
-        assert result["usage"]["prompt_tokens"] == 0
-        assert result["usage"]["completion_tokens"] == 0
+        assert result["usage"]["prompt_tokens"] > 0
+        assert result["usage"]["completion_tokens"] > 0
+        assert client.usage.estimated_requests == 1
 
 
 class TestCollectStream:
     @pytest.fixture
     def client(self):
-        config = Config()
+        config = Config(model=ModelConfig(api_key="local-only"))
         return DeepSeekClient(config)
 
     def _make_chunk(

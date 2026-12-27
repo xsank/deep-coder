@@ -267,7 +267,7 @@ class TestWorkerExecute:
             return False
 
         await worker.execute(task, on_approve=deny_all)
-        assert task.status == TaskStatus.COMPLETED
+        assert task.status == TaskStatus.FAILED and task.denied
 
     @patch("deep_coder.agent.worker.print_file_diff")
     async def test_execute_dsml_stripped(self, mock_diff, setup):

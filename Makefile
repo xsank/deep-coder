@@ -1,33 +1,41 @@
-.PHONY: clean lint test coverage coverage-badge wheel pyinstaller publish release all
-
-CURRENT_VERSION := $(shell python -c "from deep_coder import __version__; print(__version__)")
+.PHONY: clean lint test coverage coverage-badge benchmark check wheel pyinstaller vscode publish release all
 
 clean:
-	rm -rf build/ dist/ *.egg-info coverage.xml htmlcov/
+	rm -rf build/ dist/ *.egg-info coverage.xml htmlcov/ plugins/vscode/dist/
 
 lint:
-	ruff check deep_coder/ tests/
+	ruff check deep_coder/ tests/ benchmarks/ scripts/
 
 test:
-	pytest tests/ -q
+	python -m pytest tests/ -q
 
 coverage:
-	pytest --cov --cov-report=xml --cov-report=term-missing -q
+	python -m pytest --cov --cov-report=xml --cov-report=term-missing -q
 
 coverage-badge: coverage
 	python scripts/generate_badge.py
 
-wheel: clean
+benchmark:
+	python benchmarks/compare.py
+
+check: lint test
+	if [ "$$(uname -s)" = Linux ]; then python scripts/smoke_cli.py; fi
+	python scripts/check_version.py
+	python benchmarks/compare.py > /dev/null
+
+wheel:
 	python -m build
 
-pyinstaller: clean
+pyinstaller:
 	pyinstaller deep_coder.spec
 
+vscode:
+	cd plugins/vscode && npm ci --ignore-scripts && npm run lint && npm test && npm run compile && npm run package
+
 publish: wheel
-	twine upload dist/*
+	twine upload dist/deep_coder_cli-*.whl dist/deep_coder_cli-*.tar.gz
 
 release:
-	@if [ -z "$(V)" ]; then echo "Usage: make release V=0.2.0"; exit 1; fi
 	./scripts/release.sh $(V)
 
-all: lint test wheel pyinstaller
+all: check wheel pyinstaller vscode

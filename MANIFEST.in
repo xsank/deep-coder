@@ -1,0 +1,3 @@
+include CHANGELOG.md
+include benchmarks/compare.py
+include scripts/smoke_deepseek.py

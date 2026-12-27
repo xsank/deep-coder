@@ -6,3 +6,6 @@ webpack.config.js
 **/*.ts
 **/*.map
 .gitignore
+*.vsix
+package-lock.json
+tests/**

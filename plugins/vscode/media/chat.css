@@ -230,10 +230,15 @@ body {
 }
 
 #status-text.connected {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--vscode-terminal-ansiGreen);
 }
 
 #cost-text {
+  flex-shrink: 0;
+  margin-left: 8px;
   font-family: var(--vscode-editor-font-family);
 }
 
@@ -303,3 +308,5 @@ body {
   background: var(--vscode-scrollbarSlider-background);
   border-radius: 3px;
 }
+
+.approval .args { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Optional
 
 from openai import AsyncOpenAI
@@ -30,11 +32,29 @@ def strip_dsml(content: str) -> str:
     return content.strip()
 
 
+# CNY per million tokens, peak rates. https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+BEIJING = timezone(timedelta(hours=8))
+WEB_REQUEST_CNY = 0.005
+DOCUMENT_PAGE_CNY = 0.0015
+FLASH_COST = {"hit": 0.04, "input": 2.0, "output": 8.0}
 COST_PER_MILLION = {
-    "deepseek-v4-pro": {"input": 2.0, "output": 8.0},
-    "deepseek-v4-flash": {"input": 0.5, "output": 2.0},
+    "deepseek-v4-pro": {"hit": 0.30, "input": 9.0, "output": 27.0},
+    "deepseek-v4-flash": FLASH_COST,
+    "deepseek-v4-flash-vision-exp": FLASH_COST,
+    "deepseek-flash": FLASH_COST,
 }
-DEFAULT_COST = {"input": 1.0, "output": 4.0}
+
+
+def estimate(value: Any) -> int:
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return (len(text.encode("utf-8")) + 2) // 3
+
+
+def cache_hits(usage: Any) -> int:
+    value = getattr(usage, "prompt_cache_hit_tokens", None)
+    if not isinstance(value, int):
+        value = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0)
+    return value if isinstance(value, int) else 0
 
 
 @dataclass
@@ -52,7 +72,37 @@ class UsageStats:
     flash_requests: int = 0
     start_time: float = field(default_factory=time.time)
 
-    def record(self, model_role: ModelRole, prompt_tokens: int, completion_tokens: int) -> None:
+    pro_cost: float = 0.0
+    flash_cost: float = 0.0
+    cached_tokens: int = 0
+    estimated_requests: int = 0
+    unpriced_requests: int = 0
+    web_requests: int = 0
+    ocr_pages: int = 0
+    document_pages: int = 0
+    unknown_page_files: int = 0
+    pending_file_cleanup: int = 0
+    budget_cny: float = 0.0
+    off_peak_dates: tuple[str, ...] = ()
+
+    def record(
+        self,
+        model_role: ModelRole,
+        prompt_tokens: int,
+        completion_tokens: int,
+        *,
+        hits: int = 0,
+        model_id: str | None = None,
+        estimated: bool = False,
+        at: datetime | None = None,
+    ) -> None:
+        if model_id is None:
+            model_id = "deepseek-v4-pro" if model_role == ModelRole.PRO else "deepseek-flash"
+        hits = max(0, min(hits, prompt_tokens))
+        self.cached_tokens += hits
+        self.estimated_requests += int(estimated)
+        self.unpriced_requests += int(model_id not in COST_PER_MILLION)
+        cost = self.estimated_cost(model_id, prompt_tokens, completion_tokens, hits=hits, at=at)
         self.total_prompt_tokens += prompt_tokens
         self.total_completion_tokens += completion_tokens
         self.total_requests += 1
@@ -60,44 +110,78 @@ class UsageStats:
             self.pro_prompt_tokens += prompt_tokens
             self.pro_completion_tokens += completion_tokens
             self.pro_requests += 1
+            self.pro_cost += cost
         else:
             self.flash_prompt_tokens += prompt_tokens
             self.flash_completion_tokens += completion_tokens
             self.flash_requests += 1
+            self.flash_cost += cost
 
-    def estimated_cost(self, model_id: str, prompt_tokens: int, completion_tokens: int) -> float:
-        rates = COST_PER_MILLION.get(model_id, DEFAULT_COST)
-        return (prompt_tokens * rates["input"] + completion_tokens * rates["output"]) / 1_000_000
+    def estimated_cost(
+        self,
+        model_id: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        *,
+        hits: int = 0,
+        at: datetime | None = None,
+    ) -> float:
+        rates = COST_PER_MILLION.get(model_id)
+        if rates is None:
+            return 0.0
+        ts = (at or datetime.now(BEIJING)).astimezone(BEIJING)
+        peak = (
+            ts.weekday() < 5
+            and ts.date().isoformat() not in self.off_peak_dates
+            and (9 <= ts.hour < 12 or 14 <= ts.hour < 18)
+        )
+        amount = (
+            (prompt_tokens - hits) * rates["input"]
+            + hits * rates["hit"]
+            + completion_tokens * rates["output"]
+        )
+        return amount / (1_000_000 if peak else 2_000_000)
 
     @property
     def total_cost(self) -> float:
-        pro_cost = self.estimated_cost(
-            "deepseek-v4-pro",
-            self.pro_prompt_tokens,
-            self.pro_completion_tokens,
+        return self.pro_cost + self.flash_cost + self.tool_cost
+
+    @property
+    def tool_cost(self) -> float:
+        return (
+            self.web_requests * WEB_REQUEST_CNY
+            + (self.ocr_pages + self.document_pages) * DOCUMENT_PAGE_CNY
         )
-        flash_cost = self.estimated_cost(
-            "deepseek-v4-flash",
-            self.flash_prompt_tokens,
-            self.flash_completion_tokens,
+
+    def check_budget(self, expected: float = 0) -> None:
+        # Files API omits page_count. Reserve the service maximum for uncountable files.
+        used = self.total_cost + self.unknown_page_files * 1000 * DOCUMENT_PAGE_CNY
+        if self.budget_cny and (
+            used >= self.budget_cny or used + expected > self.budget_cny or self.unpriced_requests
+        ):
+            raise RuntimeError("会话达到预算预警线或含未知价格，已停止发起新请求。")
+
+    def summary(self) -> str:
+        return (
+            f"Pro: {self.pro_prompt_tokens + self.pro_completion_tokens:,} tokens "
+            f"¥{self.pro_cost:.6f} · Flash: "
+            f"{self.flash_prompt_tokens + self.flash_completion_tokens:,} "
+            f"tokens ¥{self.flash_cost:.6f}\n"
+            f"搜索与抓取计费 {self.web_requests} 次 · OCR {self.ocr_pages} 页 · "
+            f"文件解析约 {self.document_pages} 页 · 工具费 ¥{self.tool_cost:.6f}\n"
+            f"页数未知未计入 {self.unknown_page_files} 份 · "
+            f"待确认云端清理 {self.pending_file_cleanup} 份\n"
+            f"缓存命中 {self.cached_tokens:,} tokens · "
+            f"估算用量 {self.estimated_requests} 次 · 未计价 {self.unpriced_requests} 次\n"
+            f"会话估算 ¥{self.total_cost:.6f}（以 DeepSeek 账单为准）"
         )
-        return pro_cost + flash_cost
 
     @property
     def elapsed_seconds(self) -> float:
         return time.time() - self.start_time
 
     def reset(self) -> None:
-        self.total_prompt_tokens = 0
-        self.total_completion_tokens = 0
-        self.total_requests = 0
-        self.pro_prompt_tokens = 0
-        self.pro_completion_tokens = 0
-        self.pro_requests = 0
-        self.flash_prompt_tokens = 0
-        self.flash_completion_tokens = 0
-        self.flash_requests = 0
-        self.start_time = time.time()
+        self.__init__(budget_cny=self.budget_cny, off_peak_dates=self.off_peak_dates)
 
 
 class DeepSeekClient:
@@ -105,11 +189,16 @@ class DeepSeekClient:
 
     def __init__(self, config: Config) -> None:
         self.config = config
-        self.usage = UsageStats()
+        self.usage = UsageStats(
+            budget_cny=config.agent.budget_cny, off_peak_dates=tuple(config.agent.off_peak_dates)
+        )
         self._client = AsyncOpenAI(
             api_key=config.model.api_key or "sk-placeholder",
             base_url=config.model.base_url,
         )
+
+    async def aclose(self) -> None:
+        await self._client.close()
 
     def _get_model_id(self, role: ModelRole) -> str:
         if role == ModelRole.PRO:
@@ -125,6 +214,9 @@ class DeepSeekClient:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
     ) -> Any:
+        self.usage.check_budget()
+        if not self.config.has_api_key:
+            raise RuntimeError("缺少 DeepSeek 密钥，请配置 DEEPSEEK_API_KEY 并重启服务。")
         model = self._get_model_id(model_role)
         kwargs: dict[str, Any] = {
             "model": model,
@@ -135,6 +227,10 @@ class DeepSeekClient:
             ),
             "max_tokens": max_tokens or self.config.model.max_tokens,
         }
+        if self.usage.budget_cny and model not in COST_PER_MILLION:
+            raise RuntimeError("预算已启用，无法估算此模型的费用。")
+        if stream:
+            kwargs["stream_options"] = {"include_usage": True}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
@@ -177,12 +273,30 @@ class DeepSeekClient:
             max_tokens=max_tokens,
         )
         choice = response.choices[0]
-        prompt_tokens = response.usage.prompt_tokens if response.usage else 0
-        completion_tokens = response.usage.completion_tokens if response.usage else 0
-        self.usage.record(model_role, prompt_tokens, completion_tokens)
+        if response.usage:
+            prompt_tokens = response.usage.prompt_tokens
+            completion_tokens = response.usage.completion_tokens
+        else:
+            prompt_tokens = estimate([messages, tools])
+            completion_tokens = estimate(
+                [
+                    choice.message.content,
+                    getattr(choice.message, "reasoning_content", None),
+                    choice.message.tool_calls,
+                ]
+            )
+        self.usage.record(
+            model_role,
+            prompt_tokens,
+            completion_tokens,
+            hits=cache_hits(response.usage),
+            model_id=self._get_model_id(model_role),
+            estimated=not response.usage,
+        )
         result: dict[str, Any] = {
             "role": "assistant",
             "content": choice.message.content,
+            "finish_reason": getattr(choice, "finish_reason", None),
             "tool_calls": None,
             "usage": {
                 "prompt_tokens": prompt_tokens,
@@ -219,11 +333,13 @@ class DeepSeekClient:
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
         tool_calls_map: dict[int, dict[str, Any]] = {}
+        hits = 0
         stream_usage_prompt = 0
         stream_usage_completion = 0
 
         async for chunk in self.chat_stream(messages, model_role, tools):
             if hasattr(chunk, "usage") and chunk.usage:
+                hits = cache_hits(chunk.usage)
                 stream_usage_prompt = getattr(chunk.usage, "prompt_tokens", 0) or 0
                 stream_usage_completion = getattr(chunk.usage, "completion_tokens", 0) or 0
             if not chunk.choices:
@@ -260,11 +376,21 @@ class DeepSeekClient:
                             entry["function"]["arguments"] += tc_delta.function.arguments
 
         if stream_usage_prompt or stream_usage_completion:
-            self.usage.record(model_role, stream_usage_prompt, stream_usage_completion)
+            self.usage.record(
+                model_role,
+                stream_usage_prompt,
+                stream_usage_completion,
+                hits=hits,
+                model_id=self._get_model_id(model_role),
+            )
         else:
-            est_prompt = sum(len(m.get("content", "") or "") // 4 for m in messages)
-            est_completion = sum(len(p) for p in content_parts) // 4
-            self.usage.record(model_role, est_prompt, est_completion)
+            self.usage.record(
+                model_role,
+                estimate([messages, tools]),
+                estimate(["".join(content_parts), "".join(reasoning_parts), tool_calls_map]),
+                estimated=True,
+                model_id=self._get_model_id(model_role),
+            )
 
         raw_content = "".join(content_parts) if content_parts else None
         result: dict[str, Any] = {

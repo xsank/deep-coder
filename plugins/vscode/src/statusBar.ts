@@ -23,7 +23,7 @@ export class StatusBar {
         }
       } else if (msg.type === "cost") {
         const cost = msg.cost as number;
-        this.item.text = `$(code) Deep Coder $${cost.toFixed(4)}`;
+        this.item.text = `$(code) Deep Coder ≈¥${cost.toFixed(4)}`;
       }
     });
   }

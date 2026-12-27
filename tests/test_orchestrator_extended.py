@@ -137,23 +137,23 @@ class TestParseVerdict:
         assert reason == "Need more work"
         assert "New plan" in body
 
-    def test_no_verdict_defaults_complete(self, orchestrator):
+    def test_no_verdict_is_unverified(self, orchestrator):
         content = "Just a regular response with no verdict JSON."
         status, reason, body = orchestrator._parse_verdict(content)
-        assert status == "complete"
-        assert reason == ""
+        assert status == "unverified"
+        assert reason
         assert body == content
 
-    def test_invalid_json_defaults_complete(self, orchestrator):
+    def test_invalid_json_is_unverified(self, orchestrator):
         content = "```json\n{broken}\n```\nSome text"
         status, reason, body = orchestrator._parse_verdict(content)
-        assert status == "complete"
+        assert status == "unverified"
         assert body == content
 
     def test_json_not_verdict(self, orchestrator):
         content = '```json\n{"plan": "something", "tasks": []}\n```\nMore text'
         status, reason, body = orchestrator._parse_verdict(content)
-        assert status == "complete"
+        assert status == "unverified"
         assert body == content
 
 

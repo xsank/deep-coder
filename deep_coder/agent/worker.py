@@ -1,7 +1,12 @@
-"""Worker agent — executes a single task using Flash model with tool calls."""
+"""Worker agent executing a single task under a per-request model and tool scope."""
 
 from __future__ import annotations
 
+import asyncio
+import difflib
+import json
+from itertools import islice
+from pathlib import Path
 from typing import Any, Callable, Coroutine, Optional
 
 from deep_coder.agent.task import Task
@@ -10,11 +15,25 @@ from deep_coder.config import Config
 from deep_coder.display import print_file_diff, summarize_tool_args, summarize_tool_result
 from deep_coder.models import ModelRole
 from deep_coder.prompts.system import get_worker_prompt
-from deep_coder.tools.base import Tool, ToolRegistry
+from deep_coder.tool_commands import approval_details
+from deep_coder.tools.base import DeepSeekTool, Tool, ToolRegistry
+from deep_coder.tools.workspace import workspace_path
 
 OnWorkerStatus = Optional[Callable[[str, str, str], Coroutine[Any, Any, None]]]
 OnApprove = Optional[Callable[[str, str], Coroutine[Any, Any, bool]]]
 OnToolAction = Optional[Callable[[str, str, str, str, str], Coroutine[Any, Any, None]]]
+
+
+def _preview_diff(old: str | None, new: str | None) -> str:
+    patch = difflib.unified_diff((old or "").splitlines(), (new or "").splitlines(), lineterm="")
+    # Skip file headers. Cap the preview, preserving line numbers for late edits.
+    lines = list(islice(patch, 2, 203))
+    text = "\n".join(lines[:200])
+    if len(lines) > 200 or len(text) > 30000:
+        return text[:30000] + "\n… 预览已截断，请检查文件或 git diff"
+    if not text and old != new:
+        return "文件状态或换行符已变更"
+    return text
 
 
 def _make_assistant_msg(response: dict[str, Any]) -> dict[str, Any]:
@@ -27,23 +46,27 @@ def _make_assistant_msg(response: dict[str, Any]) -> dict[str, Any]:
 
 
 class Worker:
-    """Executes a single subtask using DeepSeek V4 Flash with tool access."""
+    """Executes one subtask with the selected DeepSeek model."""
 
     def __init__(self, client: DeepSeekClient, tool_registry: ToolRegistry, config: Config) -> None:
         self.client = client
         self.tool_registry = tool_registry
         self.config = config
+        self.tool_registry.config = config
+        self.tool_registry.client = client
+        self.tool_registry.usage = getattr(client, "usage", None)
         self._cwd: str | None = None
 
     def set_cwd(self, cwd: str) -> None:
         self._cwd = cwd
+        self.tool_registry.root = Path(cwd).resolve()
 
     def _should_auto_approve(self, tool: Tool) -> bool:
         """Check if a tool call can be auto-approved based on config policy."""
         policy = self.config.approval_policy
         if policy == "auto":
             return True
-        if policy == "none":
+        if policy in ("none", "always") or tool.requires_approval:
             return False
         if self.config.agent.auto_approve_reads and tool.is_read_only:
             return True
@@ -53,12 +76,14 @@ class Worker:
         self,
         task: Task,
         on_status: Any = None,
+        on_event: Any = None,
         on_worker_status: OnWorkerStatus = None,
         on_approve: OnApprove = None,
         on_tool_action: OnToolAction = None,
         conversation_summary: str = "",
         cached_coder_md: Any = None,
         cached_memories: Any = None,
+        model_role: ModelRole = ModelRole.FLASH,
     ) -> str:
         task.mark_running()
         if on_status:
@@ -78,16 +103,24 @@ class Worker:
             conversation_summary=conversation_summary,
             **prompt_kwargs,
         )
+        if task.allowed_tools is not None:
+            system_prompt += (
+                "\n仅可使用已提供的工具。必须取得真实工具结果，不能假定任务已完成。"
+                "最终直接回答用户，说明具体依据及未验证的部分。"
+            )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": task.description},
         ]
         tools = self.tool_registry.to_openai_tools()
+        if task.allowed_tools is not None:
+            tools = [t for t in tools if t["function"]["name"] in task.allowed_tools]
 
         task_brief = task.description.replace("\n", " ")[:50]
         if len(task.description) > 50:
             task_brief += "..."
 
+        initial_content: str | None = None
         max_iterations = 30
         for iteration in range(max_iterations):
             if on_worker_status:
@@ -99,7 +132,7 @@ class Worker:
 
             response = await self.client.collect_stream(
                 messages=messages,
-                model_role=ModelRole.FLASH,
+                model_role=model_role,
                 tools=tools if tools else None,
             )
 
@@ -134,36 +167,93 @@ class Worker:
                         )
 
                     tool_obj = self.tool_registry.get(tool_name)
-                    if tool_obj and tool_obj.requires_approval:
-                        approved = self._should_auto_approve(tool_obj)
-                        if not approved and on_approve:
-                            approved = await on_approve(
-                                tool_name,
-                                fn["arguments"],
+                    if task.allowed_tools is not None and tool_name not in task.allowed_tools:
+                        task.denied = True
+                        task.mark_failed(f"当前计划未授权 {tool_name}")
+                        return task.error
+                    if task.file_target:
+                        root = self.tool_registry.root
+                        try:
+                            args = json.loads(fn["arguments"])
+                            in_scope = workspace_path(root, args["file_path"]) == workspace_path(
+                                root, task.file_target
                             )
+                        except (ValueError, KeyError, TypeError, OSError, RuntimeError):
+                            in_scope = False
+                        if not in_scope:
+                            task.denied = True
+                            task.mark_failed("操作目标超出了已批准的文件范围")
+                            return task.error
+                    if tool_obj and not self.tool_registry.enabled(tool_name):
+                        task.denied = True
+                        task.mark_failed(f"配置已禁用 {tool_name}")
+                        return task.error
+                    if tool_obj and not self._should_auto_approve(tool_obj):
+                        # A timeout during approval must not trigger a second request.
+                        task.denied = True
+                        try:
+                            details = approval_details(self.config, tool_name, fn["arguments"])
+                            approved = on_approve and await on_approve(tool_name, details)
+                        except asyncio.CancelledError:
+                            task.mark_failed("操作审批已取消或超时")
+                            raise
                         if not approved:
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tc["id"],
-                                    "content": "User denied this operation.",
-                                }
-                            )
+                            task.mark_failed(f"操作被拒绝 {tool_name}")
                             if on_tool_action:
                                 await on_tool_action(
-                                    task.id,
-                                    tool_name,
-                                    args_summary,
-                                    "failed",
-                                    "denied",
+                                    task.id, tool_name, args_summary, "failed", "denied"
                                 )
-                            continue
-
+                            return task.error
+                        task.denied = False
+                    if isinstance(tool_obj, DeepSeekTool):
+                        task.remote_requested = True
+                    if tool_obj and not tool_obj.is_read_only:
+                        task.mutated = True
                     result = await self.tool_registry.dispatch(
                         tool_name,
                         fn["arguments"],
                     )
+                    error_key = tool_name
+                    try:
+                        args = json.loads(fn["arguments"])
+                    except ValueError:
+                        args = {}
+                    if isinstance(args, dict):
+                        if tool_name == "exec_shell":
+                            error_key = f"shell {args.get('cwd', '.')} {args.get('command', '')}"
+                        elif "file_path" in args or "source" in args:
+                            error_key += ":" + str(args.get("file_path", args.get("source")))
+                    if result.success:
+                        task.used_tools.add(tool_name)
+                        task.tool_errors.pop(error_key, None)
+                    else:
+                        task.tool_errors[error_key] = result.content[:500]
+                    code = (result.metadata or {}).get("exit_code")
+                    task.evidence.append(
+                        f"{tool_name} {args_summary}: success={result.success} exit={code}"
+                    )
                     if result.success and result.metadata and "old_content" in result.metadata:
+                        if result.metadata["old_content"] != result.metadata["new_content"]:
+                            path = Path(result.metadata["file_path"])
+                            task.changed_files.add(str(path.relative_to(self.tool_registry.root)))
+                            if task.requires_change:
+                                if initial_content is None:
+                                    initial_content = result.metadata["old_content"]
+                                current = result.metadata["new_content"]
+                                if current == initial_content:
+                                    task.changed_files.clear()
+                                task.evidence.append(_preview_diff(initial_content, current)[:2000])
+                        if on_event:
+                            await on_event(
+                                {
+                                    "type": "diff",
+                                    "file": result.metadata["file_path"],
+                                    "patch": _preview_diff(
+                                        result.metadata["old_content"],
+                                        result.metadata["new_content"],
+                                    ),
+                                }
+                            )
                         print_file_diff(
                             result.metadata["file_path"],
                             result.metadata["old_content"],
@@ -174,6 +264,8 @@ class Worker:
                         result.content,
                         result.success,
                     )
+                    if result.success and tool_name == "web_search" and result.metadata:
+                        brief = f"{result.metadata['result_count']} 条结果"
                     if on_tool_action:
                         st = "done" if result.success else "failed"
                         await on_tool_action(
@@ -192,6 +284,17 @@ class Worker:
                     )
             else:
                 content = strip_dsml(response.get("content") or "")
+                if task.tool_errors or not content.strip():
+                    task.mark_failed(
+                        str(task.tool_errors) if task.tool_errors else "Empty worker response"
+                    )
+                    return task.error
+                if task.allowed_tools is not None and not task.used_tools:
+                    task.mark_failed("缺少工具执行证据")
+                    return task.error
+                if task.requires_change and not task.changed_files:
+                    task.mark_failed("未检测到目标文件的实际修改")
+                    return task.error
                 task.mark_completed(content)
                 if on_status:
                     await on_status(task, "completed")

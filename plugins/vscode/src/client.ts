@@ -16,7 +16,8 @@ export class DeepCoderClient {
 
   constructor(
     private host: string = "127.0.0.1",
-    private port: number = 9120
+    private port: number,
+    readonly token: string
   ) {}
 
   get connected(): boolean {
@@ -24,19 +25,18 @@ export class DeepCoderClient {
   }
 
   connect(): void {
-    if (this.ws) {
-      this.ws.close();
-    }
-
+    if (this.ws) return;
     const url = `ws://${this.host}:${this.port}/ws`;
-    this.ws = new WebSocket(url);
-
-    this.ws.on("open", () => {
+    const socket = new WebSocket(url, {headers: {Authorization: `Bearer ${this.token}`}});
+    this.ws = socket;
+    socket.on("open", () => {
+      if (socket !== this.ws) return;
       this._connected = true;
       this.emit({ type: "connection", status: "connected" });
     });
 
     this.ws.on("message", (data: WebSocket.Data) => {
+      if (socket !== this.ws) return;
       try {
         const msg = JSON.parse(data.toString()) as ServerMessage;
         this.emit(msg);
@@ -46,12 +46,15 @@ export class DeepCoderClient {
     });
 
     this.ws.on("close", () => {
+      if (socket !== this.ws) return;
+      this.ws = null;
       this._connected = false;
       this.emit({ type: "connection", status: "disconnected" });
       this.scheduleReconnect();
     });
 
     this.ws.on("error", () => {
+      if (socket !== this.ws) return;
       this._connected = false;
     });
   }
@@ -66,6 +69,7 @@ export class DeepCoderClient {
       this.ws = null;
     }
     this._connected = false;
+    this.emit({type:"connection",status:"disconnected"});
   }
 
   sendChat(message: string): void {
@@ -84,6 +88,10 @@ export class DeepCoderClient {
     this.send({ type: "approval_response", id, approved });
   }
 
+  sendPlanApproval(id: string, decision: string): void {
+    this.send({type: "plan_approval_response", id, decision});
+  }
+
   onMessage(handler: MessageHandler): vscode.Disposable {
     this.handlers.push(handler);
     return new vscode.Disposable(() => {
@@ -97,6 +105,8 @@ export class DeepCoderClient {
   private send(data: Record<string, unknown>): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(data));
+    } else {
+      this.emit({type:"error", message:"尚未连接到本机服务，请稍后重试。"});
     }
   }
 
