@@ -10,9 +10,13 @@ git archive HEAD | docker run -i --rm --platform linux/amd64 \
     mkdir -p /tmp/source
     cd /tmp/source
     tar xf -
-    python -m venv /tmp/venv
+    # PyInstaller needs libpython.so. Use a shared CPython build with
+    # manylinux 2.28 as the system library and package compatibility baseline.
+    python -m venv /tmp/bootstrap
+    /tmp/bootstrap/bin/python -m pip install uv==0.14.0
+    /tmp/bootstrap/bin/uv venv --managed-python --python 3.12 /tmp/venv
+    /tmp/bootstrap/bin/uv pip install --python /tmp/venv/bin/python ".[build]" pexpect
     export PATH=/tmp/venv/bin:$PATH
-    python -m pip install ".[build]" pexpect
     version=$(python scripts/check_version.py)
     pyinstaller deep_coder.spec
     dist/deep-coder --version | grep -F "deep-coder $version"
