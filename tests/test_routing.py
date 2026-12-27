@@ -1,10 +1,11 @@
 """Adaptive routing must reduce calls without weakening evidence or approval."""
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp import ClientSession, web
 
 from deep_coder.agent.routing import FLASH, PRO, choose_route, needs_pro_review, skill_role
 from deep_coder.agent.task import Plan, Task
@@ -304,11 +305,26 @@ def test_configuration_precedence(monkeypatch):
         Config.load()
 
 
+@asynccontextmanager
+async def running_ide(server):
+    # Match web.run_app: TestServer forces handler_cancellation=True and can
+    # cancel the disconnect cleanup before the session state has been reset.
+    runner = web.AppRunner(server._app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, host="127.0.0.1", port=0).start()
+        port = runner.addresses[0][1]
+        async with ClientSession(base_url=f"http://127.0.0.1:{port}") as client:
+            yield client
+    finally:
+        await runner.cleanup()
+
+
 async def test_ws_mode_and_route_are_session_scoped():
     server = DeepCoderServer(Config())
     script = Script(one_task("task"), "ok", COMPLETE)
     server._client.collect_stream = script.collect_stream
-    async with TestClient(TestServer(server._app)) as client:
+    async with running_ide(server) as client:
         async with client.ws_connect("/ws") as ws:
             await ws.send_json({"type": "command", "command": "/mode economy"})
             assert (await ws.receive_json(timeout=2))["mode"] == "economy"
@@ -327,6 +343,11 @@ async def test_ws_mode_and_route_are_session_scoped():
             assert (await ws.receive_json(timeout=2))["type"] == "done"
             await ws.send_json({"type": "command", "command": "/model"})
             assert "Flash 复核" in (await ws.receive_json(timeout=2))["content"]
+        async with client.ws_connect("/ws") as second:
+            await second.send_json({"type": "command", "command": "/mode"})
+            assert (await second.receive_json(timeout=2))["mode"] == "auto"
+            await second.send_json({"type": "command", "command": "/model"})
+            assert "上次任务" not in (await second.receive_json(timeout=2))["content"]
     assert server.config.agent.routing_mode == "auto"
     assert all(role == FLASH for role, _ in script.log)
 
