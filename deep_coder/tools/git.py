@@ -3,31 +3,35 @@
 from __future__ import annotations
 
 import asyncio
-import os
+from contextlib import suppress
 from typing import Any
 
 from deep_coder.tools.base import Tool, ToolResult
 from deep_coder.tools.shell import subprocess_env
 
 
-class _GitBaseTool(Tool):
-    """Base for git tools — all run git commands under the hood."""
-
-    async def _run_git(self, *args: str, cwd: str | None = None) -> tuple[int, str, str]:
-        proc = await asyncio.create_subprocess_exec(
-            "git",
-            env=subprocess_env(),
-            *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=cwd or os.getcwd(),
-        )
+async def run_git(*args: str, cwd: str | None = None) -> tuple[int, str, str]:
+    """Run a Git command using the same filtered environment across all entry points."""
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        *args,
+        env=subprocess_env(),
+        cwd=cwd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
         stdout, stderr = await proc.communicate()
-        return (
-            proc.returncode or 0,
-            stdout.decode("utf-8", errors="replace"),
-            stderr.decode("utf-8", errors="replace"),
-        )
+    except asyncio.CancelledError:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        raise
+    return proc.returncode or 0, stdout.decode(errors="replace"), stderr.decode(errors="replace")
+
+
+class _GitBaseTool(Tool):
+    _run_git = staticmethod(run_git)
 
 
 class GitStatusTool(_GitBaseTool):

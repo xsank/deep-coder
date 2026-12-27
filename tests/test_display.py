@@ -194,3 +194,56 @@ class TestSummarizeToolResult:
     def test_unknown_tool(self):
         result = summarize_tool_result("custom", "data", True)
         assert result == "ok"
+
+
+async def test_reasoning_keeps_only_display_tail():
+    from deep_coder.display import ReasoningStreamDisplay
+
+    display = ReasoningStreamDisplay()
+    await display.on_reasoning("x" * 5000)
+    await display.on_reasoning("最后一步")
+    assert len(display._tail) <= display.MAX_DISPLAY_CHARS + 1
+    assert display._render().plain.endswith("最后一步")
+
+
+async def test_stream_flush_preserves_fence_and_complete_content(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from deep_coder import display
+
+    printed = []
+    monkeypatch.setattr(display, "Live", MagicMock())
+    monkeypatch.setattr(display.console, "print", lambda *args: printed.extend(args))
+    printer = StreamPrinter()
+    prefix = "开头" * 1600 + "\n"
+    block = "```python\nprint(1)\n```\n"
+    await printer.on_token(prefix + block[:10])
+    assert [item.markup for item in printed] == [prefix]
+    await printer.on_token(block[10:])
+    printer.finish()
+    assert [item.markup for item in printed] == [prefix, block]
+    assert printer.get_content() == prefix + block
+
+
+def test_diff_counts_content_that_looks_like_headers(capsys):
+    from deep_coder.display import print_file_diff
+
+    print_file_diff("a.txt", "--before\n", "++after\n")
+    assert "Added 1 line, Removed 1 line" in capsys.readouterr().out
+
+
+async def test_task_progress_renders_final_detail_as_literal_text(capsys):
+    from deep_coder.agent.task import Task
+    from deep_coder.display import TaskProgressDisplay
+
+    progress = TaskProgressDisplay()
+    await progress.start([Task("a", "read file")])
+    try:
+        await progress.update("a", "running")
+        await progress.add_tool_action("a", "read_file", "x.py", "start")
+        assert "read_file: x.py" in progress._build_renderable().plain
+        await progress.update("a", "failed", "invalid [/red] tag")
+        assert "invalid [/red] tag" in progress._build_renderable().plain
+    finally:
+        await progress.stop()
+    assert "invalid [/red] tag" in capsys.readouterr().out

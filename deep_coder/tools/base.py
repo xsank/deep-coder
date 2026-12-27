@@ -253,6 +253,7 @@ class ToolRegistry:
 
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self.hidden_tools: set[str] = set()
         self.snapshots = SnapshotTracker()
         self.root = Path.cwd().resolve()
         self.config = Config()
@@ -279,8 +280,15 @@ class ToolRegistry:
     def list_tools(self) -> list[Tool]:
         return list(self._tools.values())
 
+    def visible_tools(self) -> list[Tool]:
+        return [
+            tool
+            for tool in self._tools.values()
+            if self.enabled(tool.name) and tool.name not in self.hidden_tools
+        ]
+
     def to_openai_tools(self) -> list[dict[str, Any]]:
-        return [tool.to_openai_schema() for tool in self._tools.values() if self.enabled(tool.name)]
+        return [tool.to_openai_schema() for tool in self.visible_tools()]
 
     async def dispatch(self, name: str, arguments: str) -> ToolResult:
         tool = self._tools.get(name)

@@ -69,12 +69,11 @@ class Run:
                     "请核对文件，必要时使用 /rollback 后重新发起。"
                 )
             task.status = TaskStatus.PENDING
-            task.error = None
+            task.result = task.error = None
             task.tool_errors.clear()
             task.resumed = True
             if not task.mutated:
                 task.used_tools.clear()
-            task.retry_count = 0
 
     def describe(self) -> str:
         done = sum(t.status == TaskStatus.COMPLETED for t in self.plan.tasks)
@@ -86,10 +85,10 @@ class Run:
 
 def _plan(raw: dict[str, Any]) -> Plan:
     plan = Plan.from_dict({"plan": raw["description"], "tasks": raw["tasks"]})
+    plan.diagnostics = raw.get("diagnostics", {})
     for t, saved in zip(plan.tasks, raw["tasks"]):
+        t.write_attempts = saved.get("write_attempts", 0)
         for key in (
-            "result",
-            "error",
             "retry_count",
             "evidence",
             "tool_errors",
@@ -102,6 +101,9 @@ def _plan(raw: dict[str, Any]) -> Plan:
         ):
             setattr(t, key, saved[key])
         t.status = TaskStatus(saved["status"])
+        # Older checkpoints may contain both the result and a stale error.
+        t.result = saved["result"] if t.status == TaskStatus.COMPLETED else None
+        t.error = saved["error"] if t.status == TaskStatus.FAILED else None
         t.changed_files = set(saved["changed_files"])
         t.used_tools = set(saved["used_tools"])
     return plan

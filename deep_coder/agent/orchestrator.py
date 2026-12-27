@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from typing import Any, Callable, Coroutine, Iterator, Optional
 
@@ -53,9 +53,11 @@ class Orchestrator:
         tool_registry: ToolRegistry,
         *,
         persist: bool = False,
+        terminal: bool = True,
         router: Callable[[str, RoutingMode], Route] = choose_route,
     ) -> None:
         self.persist = persist
+        self.terminal = terminal
         self.checkpoints: Checkpoints | None = None
         self._active: Run | None = None
         self._mark = 0
@@ -67,17 +69,42 @@ class Orchestrator:
         self.config = config
         self.tool_registry = tool_registry
         self.repo = RepositoryContext(tool_registry.root)
-        self.worker = Worker(client, tool_registry, config)
+        self.worker = Worker(client, tool_registry, config, terminal=terminal)
         self.conversation: list[dict[str, Any]] = []
         self._cwd: Optional[str] = None
         self._on_approve: OnApprove = None
+        self.authorized_check: str | None = None
         self._on_plan_approval: OnPlanApproval = None
         self._plan_revision_depth = 0
         self.on_event: Any = None
         self.last_status = "idle"
+        self._reset_outcome()
         self._prompt_cache_loaded = False
         self._cached_coder_md: str | None = None
         self._cached_memories: str | None = None
+
+    def _reset_outcome(self) -> None:
+        self.last_rounds: list[dict[str, int | str]] = []
+        self.last_check: bool | None = None
+        self.last_run_id: str | None = None
+        self.last_denied = False
+        self.last_timed_out = False
+        self.loaded_complete = False
+
+    @asynccontextmanager
+    async def _reasoning(self, phase: str, role: ModelRole):
+        if not self.terminal:
+            yield None
+            return
+        display = ReasoningStreamDisplay(phase=phase, model=role.value.title())
+        await display.start()
+        try:
+            yield display.on_reasoning
+        except BaseException:
+            await display.stop(interrupted=True)
+            raise
+        else:
+            await display.stop()
 
     def _record_route(self, step: str) -> None:
         if not self.route_log or self.route_log[-1] != step:
@@ -227,6 +254,7 @@ class Orchestrator:
     ) -> str:
         self.last_status = "unverified"
         if not self._plan_revision_depth:
+            self._reset_outcome()
             self._request = user_message
         route = self.router(user_message, self.config.agent.routing_mode)
         if self._plan_revision_depth and self.last_route:
@@ -243,7 +271,8 @@ class Orchestrator:
         self.route_log.clear()
         if self._estimate_tokens() > self.config.model.context_limit:
             n = len(self.conversation)
-            console.print(f"  [dim]Auto-compacting conversation ({n} messages)...[/dim]")
+            if self.terminal:
+                console.print(f"  [dim]Auto-compacting conversation ({n} messages)...[/dim]")
             with self._protect_review(route.reviewer):
                 await self.compact()
 
@@ -304,28 +333,18 @@ class Orchestrator:
             )
             if self.repo.selection:
                 system_prompt += "\n" + self.repo.selected()
-            available = ", ".join(
-                tool.name
-                for tool in self.tool_registry.list_tools()
-                if self.tool_registry.enabled(tool.name)
-            )
+            available = ", ".join(tool.name for tool in self.tool_registry.visible_tools())
             system_prompt += f"\n本次 Worker 实际可用的工具仅有 {available or '无'}。"
             messages = [{"role": "system", "content": system_prompt}] + self.conversation
 
-            reasoning_display = ReasoningStreamDisplay(model=route.planner.value.title())
-            try:
-                await reasoning_display.start()
+            async with self._reasoning("planning", route.planner) as on_reasoning:
                 with self._protect_review(route.reviewer):
                     response = await self.client.collect_stream(
                         messages=messages,
                         model_role=route.planner,
                         on_token=None,
-                        on_reasoning=reasoning_display.on_reasoning,
+                        on_reasoning=on_reasoning,
                     )
-                await reasoning_display.stop()
-            except BaseException:
-                await reasoning_display.stop(interrupted=True)
-                raise
 
             content = strip_dsml(response.get("content") or "")
 
@@ -337,7 +356,8 @@ class Orchestrator:
                     plan = await self._retry_for_plan(content, system_prompt, retry)
             if (not plan or not plan.tasks) and ('"tasks"' in content or not content.strip()):
                 raise ValueError("计划格式或依赖关系无效，未执行操作。")
-        console.print("  " + self.route_summary(), style="dim", markup=False)
+        if self.terminal:
+            console.print("  " + self.route_summary(), style="dim", markup=False)
         if plan and len(plan.tasks) > 0:
             plan_tasks_info = [
                 {
@@ -347,7 +367,8 @@ class Orchestrator:
                 }
                 for t in plan.tasks
             ]
-            print_plan_summary(plan.description, plan_tasks_info)
+            if self.terminal:
+                print_plan_summary(plan.description, plan_tasks_info)
 
             if self._on_plan_approval:
                 approval = await self._on_plan_approval(
@@ -368,7 +389,8 @@ class Orchestrator:
                         _make_assistant_msg(response),
                     )
                     if self._plan_revision_depth >= 3:
-                        console.print("  [warning]Max revisions reached.[/warning]")
+                        if self.terminal:
+                            console.print("  [warning]Max revisions reached.[/warning]")
                         return ""
                     self._plan_revision_depth += 1
                     edit_msg = (
@@ -423,6 +445,7 @@ class Orchestrator:
         tracker = self.tool_registry.snapshots
         self._mark = tracker.attach(run.files) if resume else tracker.mark()
         self._active = run
+        self.last_run_id = run.id
         self._request = run.request
         self.worker.checkpoint = self._save
         run.status = "running"
@@ -451,6 +474,9 @@ class Orchestrator:
                 self._active = None
 
     async def workspace_command(self, cmd: str, arg: str, on_token: Any = None) -> str:
+        if cmd == "/restore":
+            self._reset_outcome()
+            self.last_status = "unverified"
         if cmd == "/context":
             return self.repo.command(arg)
         store = self.checkpoints
@@ -500,7 +526,8 @@ class Orchestrator:
                     target=run.route.target,
                 )
             desc = f"恢复 {run.id} · {run.route.mode} · {run.plan.description}"
-            print_plan_summary(desc, info)
+            if self.terminal:
+                print_plan_summary(desc, info)
             if not self._on_plan_approval or await self._on_plan_approval(desc, info) != "yes":
                 return "已取消恢复。"
             tracker.preflight(run.files, store.root)
@@ -509,6 +536,9 @@ class Orchestrator:
         self.last_route, self.route_log = run.route, run.log
         self.last_status = run.status
         if run.status == "complete":
+            self.loaded_complete = True
+            self.last_run_id = run.id
+            self.last_check = True if run.check else None
             tracker.attach(run.files)
             return f"已恢复 {run.id} 的对话和撤销记录。\n{run.message}"
         if run.message and self.conversation and self.conversation[-1]["content"] == run.message:
@@ -577,9 +607,11 @@ class Orchestrator:
         """Execute plan with live progress display showing all task states."""
         route = route or self.router(plan.description, self.config.agent.routing_mode)
         self._record_route(f"{route.executor.value.title()} 执行")
-        detail = f"{n_tasks} task{'s' if n_tasks > 1 else ''}" if n_tasks else ""
-        progress = TaskProgressDisplay(detail=detail, model=route.executor.value.title())
-        await progress.start(plan.tasks)
+        progress = None
+        if self.terminal:
+            detail = f"{n_tasks} task{'s' if n_tasks > 1 else ''}" if n_tasks else ""
+            progress = TaskProgressDisplay(detail=detail, model=route.executor.value.title())
+            await progress.start(plan.tasks)
 
         max_concurrent = self.config.agent.max_workers
         approve_lock = asyncio.Lock()
@@ -587,7 +619,8 @@ class Orchestrator:
         async def on_worker_status(task_id: str, status: str, detail: str) -> None:
             if status in ("completed", "failed") or detail == "starting":
                 self._save()
-            await progress.update(task_id, status, detail)
+            if progress:
+                await progress.update(task_id, status, detail)
             if self.on_event:
                 await self.on_event(
                     {
@@ -602,26 +635,13 @@ class Orchestrator:
             if not self._on_approve:
                 return False
             async with approve_lock:
+                if not progress:
+                    return await self._on_approve(tool_name, arguments)
                 progress.pause()
                 try:
                     return await self._on_approve(tool_name, arguments)
                 finally:
                     progress.resume()
-
-        async def on_tool_action(
-            task_id: str,
-            tool_name: str,
-            args_summary: str,
-            status: str,
-            result_brief: str,
-        ) -> None:
-            progress.add_tool_action(
-                task_id,
-                tool_name,
-                args_summary,
-                status,
-                result_brief,
-            )
 
         self._ensure_prompt_cache()
         conv_summary = self._build_conversation_summary()
@@ -646,7 +666,7 @@ class Orchestrator:
                             task,
                             on_worker_status=on_worker_status,
                             on_approve=on_approve_with_pause,
-                            on_tool_action=on_tool_action,
+                            on_tool_action=progress.add_tool_action if progress else None,
                             conversation_summary=(
                                 conv_summary + "\n" + self.repo.selected()
                                 if self.repo.selection
@@ -669,6 +689,7 @@ class Orchestrator:
                     or (not route.shortcut and task.error == "未检测到目标文件的实际修改")
                 ):
                     break
+            self.last_timed_out |= task.error == "Worker timed out"
             await on_worker_status(task.id, "failed", task.error or "failed")
 
         by_id = {t.id: t for t in plan.tasks}
@@ -695,8 +716,11 @@ class Orchestrator:
             for job in running:
                 job.cancel()
             await asyncio.gather(*running, return_exceptions=True)
-            await progress.stop()
+            if progress:
+                await progress.stop()
 
+        if not progress:
+            return
         completed = sum(1 for t in plan.tasks if t.status == TaskStatus.COMPLETED)
         failed = sum(1 for t in plan.tasks if t.status == TaskStatus.FAILED)
         retried = sum(
@@ -740,15 +764,20 @@ class Orchestrator:
             if on_worker_status:
                 await on_worker_status(task.id, "failed", str(e)[:60])
 
-    async def _check_workspace(self) -> tuple[bool, str]:
+    async def check_workspace(self) -> tuple[bool, str]:
         command = self.config.agent.verify_command.strip()
         if not command:
             return True, ""
         if not self.config.shell_allowed:
             raise PermissionError("必跑检查未执行，Shell 已禁用")
         args = json.dumps({"command": command}, ensure_ascii=False)
-        if (self.config.approval_policy != "auto" or (self._active and self._active.check)) and (
-            not self._on_approve or not await self._on_approve("exec_shell", args)
+        needs_approval = self.config.approval_policy != "auto" or (
+            self._active and self._active.check
+        )
+        if (
+            needs_approval
+            and self.authorized_check != command
+            and (not self._on_approve or not await self._on_approve("exec_shell", args))
         ):
             raise PermissionError("用户未授权必跑检查")
         if self._active:
@@ -777,7 +806,8 @@ class Orchestrator:
                 info = [
                     {"id": t.id, "desc": t.description, "deps": t.depends_on} for t in plan.tasks
                 ]
-                print_plan_summary(plan.description, info)
+                if self.terminal:
+                    print_plan_summary(plan.description, info)
                 if self._on_plan_approval:
                     if await self._on_plan_approval(plan.description, info) != "yes":
                         return "已停止，未批准后续计划。"
@@ -790,32 +820,55 @@ class Orchestrator:
                 reviewer = ModelRole.PRO
                 self._record_route("计划需要加强复核")
             run.route = replace(route, reviewer=reviewer)
+            self.last_check = None
             self._save()
             with self._protect_review(reviewer, len(plan.tasks)):
                 await self._execute_plan_with_progress(plan, len(plan.tasks), route=route)
             self._save()
             changed |= any(t.mutated for t in plan.tasks)
             if any(t.denied for t in plan.tasks):
+                self.last_denied = True
                 reason = next(t.error for t in plan.tasks if t.denied)
                 return f"未完成，{reason}。请检查已有改动。"
             check_ok, check = (True, "")
             if self.config.agent.verify_command and not plan.failed_tasks:
                 try:
-                    check_ok, check = await self._check_workspace()
+                    check_ok, check = await self.check_workspace()
+                    self.last_check = check_ok
                 except PermissionError as exc:
+                    self.last_denied = True
                     return f"未通过验收。{exc}"
             summary = self._build_round_summary(plan, iteration + 1)
             run.check = check
             if not route.shortcut:
                 run.required |= any(claims_edit(t.result or "") for t in plan.tasks)
-            paths, missing = validate_changes(
+            changes = validate_changes(
                 self.tool_registry.root,
                 self.tool_registry.snapshots.since(self._mark),
                 user_message,
                 run.required,
                 plan,
             )
-            summary += f"\nNet file changes: {paths}\n{missing}"
+            missing = changes.error
+            plan.diagnostics = {
+                "write_attempts": sum(t.write_attempts for t in plan.tasks),
+                "unresolved_tool_errors": sum(len(t.tool_errors) for t in plan.tasks),
+                "net_files": len(changes.paths),
+                "edit_gap": changes.edit_gap,
+            }
+            self.last_rounds = [p.diagnostics for p in run.previous] + [plan.diagnostics]
+            summary += f"\nNet file changes: {changes.paths}\n{missing}"
+            correct_edit = (
+                route.mode == "auto"
+                and run.required
+                and bool(changes.edit_gap)
+                and route.shortcut in ("", "edit")
+            )
+            if correct_edit:
+                summary += (
+                    "\n修改证据不足。如可安全补做，返回 continue 和针对目标文件的具体编辑计划。"
+                    "不要重复只读检查或扩大操作范围。"
+                )
             summaries[iteration:] = [summary + "\n" + check]
             self._save()
             failures = [f"{t.id}: {t.error}" for t in plan.failed_tasks]
@@ -825,6 +878,11 @@ class Orchestrator:
                 failures.append(check)
             if check:
                 self._record_route("必跑检查通过" if check_ok else "必跑检查失败")
+            # Compare distinct approved rounds. Re-entering review on /restore
+            # must never count the same worker execution twice.
+            if correct_edit and run.previous and run.previous[-1].diagnostics.get("edit_gap"):
+                self._record_route("连续两轮无有效修改，停止补做")
+                return f"未通过验收。连续两轮无有效修改，已停止补做。{missing}"
             if route.mode == "auto" and reviewer == ModelRole.FLASH:
                 if needs_pro_review(plan):
                     reviewer = ModelRole.PRO
@@ -865,21 +923,21 @@ class Orchestrator:
                 )
             if status == "complete" and not failures and body:
                 run.required |= claims_edit(body)
-                _, missing = validate_changes(
+                final = validate_changes(
                     self.tool_registry.root,
                     self.tool_registry.snapshots.since(self._mark),
                     user_message,
                     run.required,
                     plan,
                 )
-                if missing:
-                    return f"未通过验收。{missing}"
+                if final.error:
+                    return f"未通过验收。{final.error}"
                 self.last_status = "complete"
                 if changed or check:
                     note = "必跑检查已通过。" if check else "未配置独立验收命令，仅经模型复核。"
                     if on_token:
                         await on_token(note + "\n\n")
-                    else:
+                    elif self.terminal:
                         console.print(note)
                 return body
             if status != "continue" or iteration + 1 >= self.config.agent.max_iterations:
@@ -897,6 +955,11 @@ class Orchestrator:
                 if len(new_plan.tasks) != 1:
                     return f"未通过验收，后续计划超出单任务范围。{reason}"
                 route.apply_scope(new_plan.tasks[0])
+            if correct_edit:
+                self._record_route(f"上轮{changes.edit_gap}，定向补做")
+                hint = changes.correction(user_message)
+                for task in new_plan.tasks:
+                    task.context += "\n" + hint
             if route.mode == "auto":
                 # First follow-up stays on Flash. Only repeated rejection justifies
                 # a more costly worker, and only with room for its final review.
@@ -1024,19 +1087,15 @@ class Orchestrator:
                 "若为 continue，后面必须紧跟独立的有效任务计划代码块。"
             )
         prompt_system = self._review_prompt()
-        display = ReasoningStreamDisplay(phase="verifying", model=role.value.title())
-        await display.start()
-        try:
+        async with self._reasoning("verifying", role) as on_reasoning:
             response = await self.client.collect_stream(
                 messages=[
                     {"role": "system", "content": prompt_system},
                     {"role": "user", "content": prompt},
                 ],
                 model_role=role,
-                on_reasoning=display.on_reasoning,
+                on_reasoning=on_reasoning,
             )
-        finally:
-            await display.stop()
         return self._parse_verdict(strip_dsml(response.get("content") or ""))
 
     def _parse_verdict(self, content: str) -> tuple[str, str, str]:

@@ -27,6 +27,7 @@ class Task:
     result: Optional[str] = None
     error: Optional[str] = None
     retry_count: int = 0
+    write_attempts: int = field(default=0, init=False)
     evidence: list[str] = field(default_factory=list)
     tool_errors: dict[str, str] = field(default_factory=dict)
     denied: bool = False
@@ -71,14 +72,17 @@ class Task:
     def mark_completed(self, result: str) -> None:
         self.status = TaskStatus.COMPLETED
         self.result = result
+        self.error = None
 
     def mark_failed(self, error: str) -> None:
         self.status = TaskStatus.FAILED
         self.error = error
+        self.result = None
 
     def mark_retrying(self) -> None:
         self.status = TaskStatus.RETRYING
         self.retry_count += 1
+        self.result = None
         self.error = None
 
 
@@ -86,6 +90,8 @@ class Task:
 class Plan:
     description: str
     tasks: list[Task]
+    # Runtime evidence, never accepted from a model-generated plan.
+    diagnostics: dict[str, int | str] = field(default_factory=dict, init=False)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Plan:

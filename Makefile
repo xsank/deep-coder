@@ -24,6 +24,7 @@ benchmark-real:
 check: lint test
 	if [ "$$(uname -s)" = Linux ]; then python scripts/smoke_cli.py; fi
 	python scripts/check_version.py
+	python scripts/benchmark_report.py
 	python benchmarks/compare.py > /dev/null
 	python benchmarks/compare.py --suite real --variants auto > /dev/null
 

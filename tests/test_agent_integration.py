@@ -432,3 +432,27 @@ def test_diff_preview_covers_addition_deletion_and_late_changes():
     patch = _preview_diff(text + "before", text + "after")
     assert "-before" in patch and "+after" in patch
     assert "截断" in _preview_diff(None, text)
+
+
+async def test_headless_preserves_progress_and_patch_without_rendering(monkeypatch, capsys):
+    def unexpected_render(*args, **kwargs):
+        pytest.fail("headless execution started terminal rendering")
+
+    monkeypatch.setattr("deep_coder.display.Live", unexpected_render)
+    monkeypatch.setattr("deep_coder.agent.worker.print_file_diff", unexpected_render)
+    script = Script(
+        one_task("fix"),
+        call("write_file", file_path="sample.py", content="value = 2\n"),
+        "Updated sample.py",
+        COMPLETE,
+    )
+    agent = Orchestrator(script, Config(), create_default_registry(), terminal=False)
+    agent.set_cwd(str(Path.cwd()))
+    agent.set_approve_handler(AsyncMock(return_value=True))
+    agent.on_event = AsyncMock()
+    await agent.process("Change value in sample.py")
+    assert agent.last_status == "complete"
+    events = [call.args[0] for call in agent.on_event.await_args_list]
+    assert any(e["type"] == "task_progress" and e["status"] == "completed" for e in events)
+    assert any(e["type"] == "diff" and "+value = 2" in e["patch"] for e in events)
+    assert not capsys.readouterr().out

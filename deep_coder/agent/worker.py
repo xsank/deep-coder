@@ -9,6 +9,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Coroutine, Optional
 
+from deep_coder.agent.acceptance import FILE_TOOLS
 from deep_coder.agent.task import Task
 from deep_coder.client import DeepSeekClient, strip_dsml
 from deep_coder.config import Config
@@ -48,7 +49,15 @@ def _make_assistant_msg(response: dict[str, Any]) -> dict[str, Any]:
 class Worker:
     """Executes one subtask with the selected DeepSeek model."""
 
-    def __init__(self, client: DeepSeekClient, tool_registry: ToolRegistry, config: Config) -> None:
+    def __init__(
+        self,
+        client: DeepSeekClient,
+        tool_registry: ToolRegistry,
+        config: Config,
+        *,
+        terminal: bool = True,
+    ) -> None:
+        self.terminal = terminal
         self.client = client
         self.tool_registry = tool_registry
         self.config = config
@@ -216,6 +225,8 @@ class Worker:
                                 )
                             return task.error
                         task.denied = False
+                    if tool_name in FILE_TOOLS:
+                        task.write_attempts += 1
                     if isinstance(tool_obj, DeepSeekTool):
                         task.remote_requested = True
                     if tool_obj and not tool_obj.is_read_only:
@@ -272,19 +283,16 @@ class Worker:
                                     ),
                                 }
                             )
-                        print_file_diff(
-                            result.metadata["file_path"],
-                            result.metadata["old_content"],
-                            result.metadata["new_content"],
-                        )
-                    brief = summarize_tool_result(
-                        tool_name,
-                        result.content,
-                        result.success,
-                    )
-                    if result.success and tool_name == "web_search" and result.metadata:
-                        brief = f"{result.metadata['result_count']} 条结果"
+                        if self.terminal:
+                            print_file_diff(
+                                result.metadata["file_path"],
+                                result.metadata["old_content"],
+                                result.metadata["new_content"],
+                            )
                     if on_tool_action:
+                        brief = summarize_tool_result(tool_name, result.content, result.success)
+                        if result.success and tool_name == "web_search" and result.metadata:
+                            brief = f"{result.metadata['result_count']} 条结果"
                         st = "done" if result.success else "failed"
                         await on_tool_action(
                             task.id,

@@ -107,3 +107,24 @@ class TestPlanEdgeCases:
         )
         plan.tasks[0].mark_running()
         assert not plan.is_complete
+
+
+def test_task_outcome_is_exclusive_across_repeated_transitions():
+    from itertools import product
+
+    for sequence in product("cfr", repeat=5):
+        task = Task("t", "task")
+        count = 0
+        for op in sequence:
+            if op == "c":
+                task.mark_completed("ok")
+                expected = TaskStatus.COMPLETED, "ok", None
+            elif op == "f":
+                task.mark_failed("oops")
+                expected = TaskStatus.FAILED, None, "oops"
+            else:
+                task.mark_retrying()
+                count += 1
+                expected = TaskStatus.RETRYING, None, None
+            assert (task.status, task.result, task.error) == expected
+            assert task.retry_count == count

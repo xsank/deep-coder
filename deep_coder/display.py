@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import difflib
 import json
 import os
 import shutil
 import time
-from typing import TYPE_CHECKING, Any
+from contextlib import suppress
+from typing import TYPE_CHECKING, Any, Protocol
 
-from rich.console import Console, Group
+from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -19,7 +19,6 @@ from rich.text import Text
 from rich.theme import Theme
 
 if TYPE_CHECKING:
-    from deep_coder.client import UsageStats
     from deep_coder.config import Config
 
 THEME = Theme(
@@ -139,9 +138,10 @@ def print_file_diff(
     old_lines = (old_content or "").splitlines(keepends=True)
     new_lines = (new_content or "").splitlines(keepends=True)
 
-    diff = list(difflib.unified_diff(old_lines, new_lines))
-    added = sum(1 for d in diff if d.startswith("+") and not d.startswith("+++"))
-    removed = sum(1 for d in diff if d.startswith("-") and not d.startswith("---"))
+    # Exclude the two file headers by position. Code can also start with +++ or ---.
+    diff = list(difflib.unified_diff(old_lines, new_lines, n=context_lines))[2:]
+    added = sum(line.startswith("+") for line in diff)
+    removed = sum(line.startswith("-") for line in diff)
 
     summary_parts: list[str] = []
     if added:
@@ -164,15 +164,14 @@ def print_file_diff(
         t.rstrip()
         return t
 
-    diff = list(difflib.unified_diff(old_lines, new_lines, n=context_lines))
-    if len(diff) <= 2:
+    if not diff:
         return
 
     old_ln = 0
     new_ln = 0
     first_hunk = True
 
-    for line in diff[2:]:
+    for line in diff:
         line_text = line.rstrip("\n")
 
         if line.startswith("@@"):
@@ -253,86 +252,6 @@ def print_phase(phase: str, detail: str = "") -> None:
     console.print(f"\n  [{color}]●[/{color}] [bold]{phase.upper()}[/bold]{model_tag}{suffix}")
 
 
-class PhaseSpinner:
-    """Animated phase indicator with cycling dots and elapsed time.
-
-    Usage::
-
-        async with PhaseSpinner("planning", "analyzing request"):
-            await long_running_call()
-    """
-
-    def __init__(self, phase: str, detail: str = "") -> None:
-        self._phase = phase
-        self._detail = detail.rstrip(".")
-        self._start = 0.0
-        self._live: Live | None = None
-        self._update_task: asyncio.Task[None] | None = None
-
-    def _render(self, dots: str = "") -> Text:
-        color, model = _PHASE_STYLES.get(self._phase, ("cyan", ""))
-        elapsed = time.monotonic() - self._start
-        t = _format_elapsed(elapsed)
-
-        line = Text()
-        line.append("\n  ")
-        line.append("●", style=color)
-        line.append(f" {self._phase.upper()}", style="bold")
-        line.append(f" ({model})", style="dim")
-        if self._detail:
-            line.append(f"  {self._detail}", style="dim")
-        if dots:
-            line.append(dots, style="dim")
-        line.append(f"  {t}", style="dim")
-        return line
-
-    async def _animation_loop(self) -> None:
-        try:
-            while True:
-                elapsed = time.monotonic() - self._start
-                n = int(elapsed / 0.5) % 3 + 1
-                if self._live:
-                    self._live.update(self._render("." * n))
-                await asyncio.sleep(0.3)
-        except asyncio.CancelledError:
-            pass
-
-    async def __aenter__(self) -> PhaseSpinner:
-        self._start = time.monotonic()
-        self._live = Live(
-            self._render("."),
-            console=console,
-            refresh_per_second=4,
-            transient=True,
-        )
-        self._live.start()
-        self._update_task = asyncio.create_task(self._animation_loop())
-        return self
-
-    async def __aexit__(self, exc_type: Any, *args: Any) -> None:
-        if self._update_task:
-            self._update_task.cancel()
-            try:
-                await self._update_task
-            except (asyncio.CancelledError, Exception):
-                pass
-        if self._live:
-            try:
-                self._live.stop()
-            except Exception:
-                pass
-            self._live = None
-        elapsed = time.monotonic() - self._start
-        t = _format_elapsed(elapsed)
-        color, model = _PHASE_STYLES.get(self._phase, ("cyan", ""))
-        detail_s = f"  [dim]{self._detail}[/dim]" if self._detail else ""
-        interrupted = " [yellow]interrupted[/yellow]" if exc_type else ""
-        console.print(
-            f"\n  [{color}]●[/{color}] [bold]{self._phase.upper()}[/bold]"
-            f" [dim]({model})[/dim]{detail_s}  [dim]{t}[/dim]{interrupted}"
-        )
-
-
 class ReasoningStreamDisplay:
     """Shows reasoning tokens in real-time with elapsed timer."""
 
@@ -342,10 +261,8 @@ class ReasoningStreamDisplay:
         self._model = model
         self._phase = phase
         self._start = 0.0
-        self._buffer: list[str] = []
-        self._total_chars = 0
+        self._tail = ""
         self._live: Live | None = None
-        self._timer_task: asyncio.Task[None] | None = None
 
     def _render(self) -> Text:
         elapsed = time.monotonic() - self._start
@@ -360,7 +277,7 @@ class ReasoningStreamDisplay:
         line.append(f" ({model})", style="dim")
         line.append(f"  {t}", style="dim")
 
-        tail = "".join(self._buffer)
+        tail = self._tail
         if len(tail) > self.MAX_DISPLAY_CHARS:
             tail = "..." + tail[-self.MAX_DISPLAY_CHARS :]
         if tail:
@@ -370,44 +287,21 @@ class ReasoningStreamDisplay:
                 line.append(dl.strip(), style="dim italic")
         return line
 
-    async def _timer_loop(self) -> None:
-        try:
-            while True:
-                if self._live:
-                    self._live.update(self._render())
-                await asyncio.sleep(0.5)
-        except asyncio.CancelledError:
-            pass
-
     async def start(self) -> None:
         self._start = time.monotonic()
         self._live = Live(
-            self._render(),
-            console=console,
-            refresh_per_second=4,
-            transient=True,
+            get_renderable=self._render, console=console, refresh_per_second=4, transient=True
         )
         self._live.start()
-        self._timer_task = asyncio.create_task(self._timer_loop())
 
     async def on_reasoning(self, token: str) -> None:
-        self._buffer.append(token)
-        self._total_chars += len(token)
-        if self._live:
-            self._live.update(self._render())
+        # One extra character distinguishes a truncated tail from an exact fit.
+        self._tail = (self._tail + token)[-self.MAX_DISPLAY_CHARS - 1 :]
 
     async def stop(self, interrupted: bool = False) -> None:
-        if self._timer_task:
-            self._timer_task.cancel()
-            try:
-                await self._timer_task
-            except (asyncio.CancelledError, Exception):
-                pass
         if self._live:
-            try:
+            with suppress(Exception):
                 self._live.stop()
-            except Exception:
-                pass
             self._live = None
         elapsed = time.monotonic() - self._start
         t = _format_elapsed(elapsed)
@@ -522,10 +416,30 @@ class TaskProgressDisplay:
         self._task_start_times: dict[str, float] = {}
         self._task_end_times: dict[str, float] = {}
         self._live: Live | None = None
-        self._timer_task: asyncio.Task[None] | None = None
-        self._lock = asyncio.Lock()
         self._detail = detail
         self._start_time = 0.0
+
+    def _task_line(self, tid: str, state: dict[str, str]) -> Text:
+        status = state["status"]
+        detail = state["detail"]
+        if status in ("running", "retrying"):
+            icon, color, info = "⟳", "yellow", detail or "analyzing"
+        elif status == "completed":
+            count = len(self._task_tool_history[tid])
+            icon, color, info = "✓", "green", f"done ({count} tools)" if count else "done"
+        elif status == "failed":
+            icon, color, info = "✗", "red", detail or "failed"
+        else:
+            icon, color, info = "○", "dim", state["desc"] or "waiting"
+
+        line = Text("    ")
+        line.append(icon, style="dim" if color == "dim" else f"bold {color}")
+        line.append(f" {tid}", style="cyan")
+        line.append(f"  {info}", style=color)
+        if tid in self._task_start_times:
+            end = self._task_end_times.get(tid, time.monotonic())
+            line.append("  " + _format_elapsed(end - self._task_start_times[tid]), style="dim")
+        return line
 
     def _build_renderable(self) -> Text:
         elapsed = time.monotonic() - self._start_time
@@ -545,55 +459,10 @@ class TaskProgressDisplay:
         result.append("\n")
 
         for tid, state in self._task_states.items():
-            status = state.get("status", "pending")
-            detail = state.get("detail", "")
-            desc = state.get("desc", "")
-            history = self._task_tool_history.get(tid, [])
-
-            task_time = ""
-            if status in ("running", "retrying"):
-                icon = "⟳"
-                icon_style = "bold yellow"
-                info = detail or "analyzing"
-                info_style = "yellow"
-                if tid in self._task_start_times:
-                    te = time.monotonic() - self._task_start_times[tid]
-                    task_time = f"  {_format_elapsed(te)}"
-            elif status == "completed":
-                icon = "✓"
-                icon_style = "bold green"
-                n_tools = len(history)
-                info = f"done ({n_tools} tools)" if n_tools > 0 else "done"
-                info_style = "green"
-                s = self._task_start_times.get(tid, 0)
-                e = self._task_end_times.get(tid, 0)
-                if s and e:
-                    task_time = f"  {_format_elapsed(e - s)}"
-            elif status == "failed":
-                icon = "✗"
-                icon_style = "bold red"
-                info = detail or "failed"
-                info_style = "red"
-                s = self._task_start_times.get(tid, 0)
-                e = self._task_end_times.get(tid, 0)
-                if s and e:
-                    task_time = f"  {_format_elapsed(e - s)}"
-            else:
-                icon = "○"
-                icon_style = "dim"
-                info = desc if desc else "waiting"
-                info_style = "dim"
-
-            result.append("    ")
-            result.append(icon, style=icon_style)
-            result.append(f" {tid}", style="cyan")
-            result.append(f"  {info}", style=info_style)
-            if task_time:
-                result.append(task_time, style="dim")
+            result.append_text(self._task_line(tid, state))
             result.append("\n")
-
-            if status in ("running", "retrying") and history:
-                recent = history[-3:]
+            if state["status"] in ("running", "retrying"):
+                recent = self._task_tool_history[tid][-3:]
                 for i, entry in enumerate(recent):
                     is_last = i == len(recent) - 1
                     branch = "└─" if is_last else "├─"
@@ -618,7 +487,7 @@ class TaskProgressDisplay:
 
         return result
 
-    def add_tool_action(
+    async def add_tool_action(
         self,
         task_id: str,
         tool_name: str,
@@ -643,17 +512,6 @@ class TaskProgressDisplay:
                     entry["status"] = status
                     entry["result"] = result_brief
                     break
-        if self._live:
-            self._live.update(self._build_renderable())
-
-    async def _timer_loop(self) -> None:
-        try:
-            while True:
-                if self._live:
-                    self._live.update(self._build_renderable())
-                await asyncio.sleep(0.5)
-        except asyncio.CancelledError:
-            pass
 
     async def start(self, tasks: list[Any]) -> None:
         self._start_time = time.monotonic()
@@ -665,55 +523,38 @@ class TaskProgressDisplay:
             }
             self._task_tool_history[t.id] = []
         self._live = Live(
-            self._build_renderable(),
+            get_renderable=self._build_renderable,
             console=console,
             refresh_per_second=self.REFRESH_PER_SECOND,
             transient=True,
         )
         self._live.start()
-        self._timer_task = asyncio.create_task(self._timer_loop())
 
     async def update(self, task_id: str, status: str, detail: str = "") -> None:
-        async with self._lock:
-            if task_id in self._task_states:
-                prev = self._task_states[task_id]["status"]
-                self._task_states[task_id]["status"] = status
-                if detail:
-                    self._task_states[task_id]["detail"] = detail
-                if status in ("running", "retrying") and prev == "pending":
-                    self._task_start_times[task_id] = time.monotonic()
-                if status in ("completed", "failed") and task_id not in self._task_end_times:
-                    self._task_end_times[task_id] = time.monotonic()
-            if self._live:
-                self._live.update(self._build_renderable())
+        if task_id in self._task_states:
+            prev = self._task_states[task_id]["status"]
+            self._task_states[task_id]["status"] = status
+            if detail:
+                self._task_states[task_id]["detail"] = detail
+            if status in ("running", "retrying") and prev == "pending":
+                self._task_start_times[task_id] = time.monotonic()
+            if status in ("completed", "failed") and task_id not in self._task_end_times:
+                self._task_end_times[task_id] = time.monotonic()
 
     def pause(self) -> None:
-        if self._timer_task:
-            self._timer_task.cancel()
-            self._timer_task = None
         if self._live:
             self._live.stop()
 
     def resume(self) -> None:
         if self._live:
             self._live.start()
-            self._timer_task = asyncio.create_task(self._timer_loop())
 
     async def stop(self) -> None:
-        if self._timer_task:
-            self._timer_task.cancel()
-            try:
-                await self._timer_task
-            except (asyncio.CancelledError, Exception):
-                pass
-            self._timer_task = None
         elapsed = time.monotonic() - self._start_time
         t = _format_elapsed(elapsed)
         if self._live:
-            try:
+            with suppress(Exception):
                 self._live.stop()
-            except Exception:
-                pass
             self._live = None
         detail_s = f"  [dim]{self._detail}[/dim]" if self._detail else ""
         console.print(
@@ -721,23 +562,8 @@ class TaskProgressDisplay:
             f" [dim]({self.model})[/dim]{detail_s}  [dim]{t}[/dim]"
         )
         for tid, state in self._task_states.items():
-            status = state.get("status", "pending")
-            history = self._task_tool_history.get(tid, [])
-            s = self._task_start_times.get(tid, 0)
-            e = self._task_end_times.get(tid, 0)
-            task_time = f"  [dim]{_format_elapsed(e - s)}[/dim]" if s and e else ""
-            if status == "completed":
-                n = len(history)
-                ts = f" ({n} tools)" if n > 0 else ""
-                console.print(
-                    f"    [green]✓[/green] [cyan]{tid}[/cyan]  [green]done{ts}[/green]{task_time}",
-                )
-            elif status == "failed":
-                detail = state.get("detail", "")
-                console.print(
-                    f"    [red]✗[/red] [cyan]{tid}[/cyan]"
-                    f"  [red]{detail or 'failed'}[/red]{task_time}",
-                )
+            if state["status"] in ("completed", "failed"):
+                console.print(self._task_line(tid, state))
 
 
 def print_response(content: str) -> None:
@@ -747,10 +573,6 @@ def print_response(content: str) -> None:
 
 
 def print_help() -> None:
-    print_help_extended()
-
-
-def print_help_extended() -> None:
     help_text = """
 **开发**
 - `/review [文件|staged]` 审查改动 · `/commit [提示]` 生成提交说明并确认
@@ -777,290 +599,89 @@ def print_help_extended() -> None:
     console.print(Markdown(help_text))
 
 
-class StreamPrinter:
-    """Accumulates streaming tokens and renders as live Markdown.
+class StatusPanel(Protocol):
+    """Optional refresh hook for skills that supply a usage display."""
 
-    Optional *phase* support: pass ``phase="verifying"`` to show a
-    PhaseSpinner-style animated header with real-time elapsed time while
-    waiting for the first token, then seamlessly switch to Markdown streaming.
-    """
+    def refresh(self, force: bool = False) -> None: ...
+
+
+class StreamPrinter:
+    """Stream Markdown, retaining only the unprinted tail for live rendering."""
 
     _UPDATE_INTERVAL = 0.08
 
-    def __init__(
-        self,
-        status_panel: StatusPanel | None = None,
-        phase: str = "",
-        phase_detail: str = "",
-        skip_spinner: bool = False,
-    ) -> None:
-        self._buffer: list[str] = []
+    def __init__(self, status_panel: StatusPanel | None = None) -> None:
         self._status_panel = status_panel
         self._live: Live | None = None
         self._last_update = 0.0
-        self._committed_len = 0
-        # Phase header support
-        self._phase = phase
-        self._phase_detail = phase_detail.rstrip(".")
-        self._start = 0.0
-        self._phase_live: Live | None = None
-        self._phase_timer: asyncio.Task[None] | None = None
-        self._header_committed = False
-        self._streaming_timer: asyncio.Task[None] | None = None
-        if phase and not skip_spinner:
-            self._start_phase()
-        elif phase:
-            self._start = time.monotonic()
+        self._committed: list[str] = []
+        self._pending = ""
 
-    def _render_phase(self) -> Text:
-        color, model = _PHASE_STYLES.get(self._phase, ("cyan", ""))
-        elapsed = time.monotonic() - self._start
-        n = int(elapsed / 0.5) % 3 + 1
-        t = _format_elapsed(elapsed)
-        line = Text()
-        line.append("\n  ")
-        line.append("●", style=color)
-        line.append(f" {self._phase.upper()}", style="bold")
-        line.append(f" ({model})", style="dim")
-        if self._phase_detail:
-            line.append(f"  {self._phase_detail}", style="dim")
-        line.append("." * n, style="dim")
-        line.append(f"  {t}", style="dim")
-        return line
-
-    def _start_phase(self) -> None:
-        self._start = time.monotonic()
-        self._phase_live = Live(
-            self._render_phase(),
-            console=console,
-            refresh_per_second=4,
-            transient=True,
-        )
-        self._phase_live.start()
-        self._phase_timer = asyncio.create_task(self._phase_loop())
-
-    async def _phase_loop(self) -> None:
-        try:
-            while True:
-                if self._phase_live:
-                    self._phase_live.update(self._render_phase())
-                await asyncio.sleep(0.3)
-        except asyncio.CancelledError:
-            pass
-
-    def _stop_phase(self) -> None:
-        if self._phase_timer:
-            self._phase_timer.cancel()
-            self._phase_timer = None
-        if self._phase_live:
-            try:
-                self._phase_live.stop()
-            except Exception:
-                pass
-            self._phase_live = None
-
-    def _print_phase_header(self) -> None:
-        """Commit phase header as static console output."""
-        if not self._phase or self._header_committed:
-            return
-        self._header_committed = True
-        elapsed = time.monotonic() - self._start
-        t = _format_elapsed(elapsed)
-        color, model = _PHASE_STYLES.get(self._phase, ("cyan", ""))
-        detail_s = f"  [dim]{self._phase_detail}[/dim]" if self._phase_detail else ""
-        console.print(
-            f"\n  [{color}]●[/{color}] [bold]{self._phase.upper()}[/bold]"
-            f" [dim]({model})[/dim]{detail_s}  [dim]{t}[/dim]"
-        )
-
-    def _build_renderable(self) -> Any:
-        """Build combined renderable: phase header + markdown content."""
-        parts: list[Any] = []
-        if self._phase and not self._header_committed:
-            parts.append(self._render_phase())
-        pending = self._get_pending()
-        if pending.strip():
-            parts.append(Markdown(pending))
-        if not parts:
-            return Text("")
-        if len(parts) == 1:
-            return parts[0]
-        return Group(*parts)
-
-    async def _streaming_timer_loop(self) -> None:
-        """Keep Live updated for elapsed time changes during streaming."""
-        try:
-            while True:
-                if self._live:
-                    self._live.update(self._build_renderable())
-                await asyncio.sleep(0.5)
-        except asyncio.CancelledError:
-            pass
-
-    def _get_pending(self) -> str:
-        return self.get_content()[self._committed_len :]
-
-    def _safe_to_flush(self) -> bool:
-        pending = self._get_pending()
-        if not pending.rstrip(" \t").endswith("\n"):
-            return False
-        return not self._has_open_fence(pending)
+    @staticmethod
+    def _open_fence_start(text: str) -> int | None:
+        """Return the line offset of an unfinished Markdown code block."""
+        start = None
+        fence = ""
+        pos = 0
+        for line in text.split("\n"):
+            stripped = line.lstrip(" ")
+            if len(line) - len(stripped) <= 3:
+                if start is None:
+                    if stripped.startswith(("```", "~~~")):
+                        char = stripped[0]
+                        fence = char * (len(stripped) - len(stripped.lstrip(char)))
+                        start = pos
+                elif stripped.startswith(fence) and not stripped.lstrip(fence[0]).strip():
+                    start = None
+            pos += len(line) + 1
+        return start
 
     @staticmethod
     def _has_open_fence(text: str) -> bool:
-        in_fence = False
-        fence_char = ""
-        fence_len = 0
-        for line in text.split("\n"):
-            stripped = line.lstrip(" ")
-            indent = len(line) - len(stripped)
-            if indent > 3:
-                continue
-            if not in_fence:
-                if stripped.startswith("```") or stripped.startswith("~~~"):
-                    in_fence = True
-                    fence_char = stripped[0]
-                    fence_len = 0
-                    for ch in stripped:
-                        if ch == fence_char:
-                            fence_len += 1
-                        else:
-                            break
-            else:
-                if stripped.startswith(fence_char * fence_len):
-                    rest = stripped[fence_len:].strip()
-                    if not rest:
-                        in_fence = False
-        return in_fence
+        return StreamPrinter._open_fence_start(text) is not None
 
     def _find_safe_split(self, pending: str) -> int:
-        in_fence = False
-        fence_char = ""
-        fence_len = 0
-        last_safe = 0
-        pos = 0
-        for line in pending.split("\n"):
-            line_end = pos + len(line) + 1
-            stripped = line.lstrip(" ")
-            indent = len(line) - len(stripped)
-            if indent <= 3:
-                if not in_fence:
-                    if stripped.startswith("```") or stripped.startswith("~~~"):
-                        in_fence = True
-                        fence_char = stripped[0]
-                        fence_len = 0
-                        for ch in stripped:
-                            if ch == fence_char:
-                                fence_len += 1
-                            else:
-                                break
-                    else:
-                        last_safe = line_end
-                else:
-                    if stripped.startswith(fence_char * fence_len):
-                        rest = stripped[fence_len:].strip()
-                        if not rest:
-                            in_fence = False
-                            last_safe = line_end
-            elif not in_fence:
-                last_safe = line_end
-            pos = line_end
-        if in_fence and last_safe > 0:
-            return last_safe
-        return 0
+        return self._open_fence_start(pending) or 0
 
-    def _flush_partial(self, n: int) -> None:
-        """Flush the first *n* characters of pending content."""
-        if self._streaming_timer:
-            self._streaming_timer.cancel()
-            self._streaming_timer = None
+    def _flush(self, length: int) -> None:
         if self._live:
             self._live.stop()
             self._live = None
-        self._print_phase_header()
-        chunk = self._get_pending()[:n]
+        chunk, self._pending = self._pending[:length], self._pending[length:]
+        if chunk:
+            self._committed.append(chunk)
         if chunk.strip():
             console.print()
             console.print(Markdown(chunk))
-        self._committed_len += n
-
-    def _flush(self) -> None:
-        if self._streaming_timer:
-            self._streaming_timer.cancel()
-            self._streaming_timer = None
-        if self._live:
-            self._live.stop()
-            self._live = None
-        self._print_phase_header()
-        pending = self._get_pending()
-        if pending.strip():
-            console.print()
-            console.print(Markdown(pending))
-        self._committed_len = len(self.get_content())
 
     async def on_token(self, token: str) -> None:
-        if self._phase_live:
-            self._stop_phase()
-        self._buffer.append(token)
-
-        pending = self._get_pending()
-        term_h = shutil.get_terminal_size((80, 24)).lines
-        needs_flush = pending.count("\n") >= term_h - 8 or len(pending) > 3000
-
-        if needs_flush:
-            if self._safe_to_flush():
-                self._flush()
-                return
-            # Inside a code fence — flush content before the fence
-            split = self._find_safe_split(pending)
-            if split > 0:
-                self._flush_partial(split)
+        self._pending += token
+        pending = self._pending
+        if pending.count("\n") >= shutil.get_terminal_size().lines - 8 or len(pending) > 3000:
+            # Print preceding lines once. Leave any open fence intact until it closes.
+            split = self._open_fence_start(pending)
+            if split is None and pending.rstrip(" \t").endswith("\n"):
+                split = len(pending)
+            if split:
+                self._flush(split)
                 return
 
-        if not self._live:
-            self._live = Live(
-                self._build_renderable(),
-                console=console,
-                refresh_per_second=8,
-                transient=True,
-            )
-            self._live.start()
-            if self._phase and not self._header_committed:
-                self._streaming_timer = asyncio.create_task(self._streaming_timer_loop())
         now = time.monotonic()
-        if now - self._last_update >= self._UPDATE_INTERVAL:
+        if not self._live or now - self._last_update >= self._UPDATE_INTERVAL:
             self._last_update = now
-            self._live.update(self._build_renderable())
+            renderable = Markdown(pending) if pending.strip() else Text("")
+            if self._live:
+                self._live.update(renderable)
+            else:
+                self._live = Live(renderable, console=console, refresh_per_second=8, transient=True)
+                self._live.start()
         if self._status_panel:
             self._status_panel.refresh()
 
     def get_content(self) -> str:
-        return "".join(self._buffer)
+        return "".join(self._committed) + self._pending
 
     def finish(self) -> None:
-        if self._streaming_timer:
-            self._streaming_timer.cancel()
-            self._streaming_timer = None
-        if self._phase_live:
-            self._stop_phase()
-        if self._live:
-            self._live.stop()
-            self._live = None
-        self._print_phase_header()
-        pending = self._get_pending()
-        if pending.strip():
+        self._flush(len(self._pending))
+        if self._committed:
             console.print()
-            console.print(Markdown(pending))
-            console.print()
-        elif self._committed_len > 0:
-            console.print()
-
-
-class StatusPanel:
-    """Token usage tracker (no longer renders an overlay)."""
-
-    def __init__(self, usage: UsageStats) -> None:
-        self._usage = usage
-
-    def refresh(self, force: bool = False) -> None:
-        pass

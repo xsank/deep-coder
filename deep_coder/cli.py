@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, get_args
 
@@ -33,9 +34,9 @@ from deep_coder.display import (
     print_info,
     print_response,
     print_success,
-    print_task_status,
     print_warning,
 )
+from deep_coder.reporting import measured
 from deep_coder.skills import SkillRegistry, create_default_skills
 from deep_coder.skills.base import SkillContext
 from deep_coder.tool_commands import REMOTE_COMMANDS, run_remote_command
@@ -128,7 +129,8 @@ class CommandHandler:
                 console.print(token, markup=False, highlight=False)
 
             try:
-                result = await self.orchestrator.workspace_command(cmd, arg, emit)
+                with measured(self.orchestrator, "cli") if cmd == "/restore" else nullcontext():
+                    result = await self.orchestrator.workspace_command(cmd, arg, emit)
                 if result:
                     await emit(result)
             except (KeyboardInterrupt, asyncio.CancelledError):
@@ -206,9 +208,9 @@ class CommandHandler:
         return True
 
     async def _cmd_help(self, _: str) -> bool:
-        from deep_coder.display import print_help_extended
+        from deep_coder.display import print_help
 
-        print_help_extended()
+        print_help()
         return False
 
     async def _cmd_clear(self, _: str) -> bool:
@@ -496,9 +498,8 @@ async def _prompt_loop(config: Config, client: DeepSeekClient) -> None:
     orchestrator.set_approve_handler(_ask_approval)
     orchestrator.set_plan_approval_handler(_ask_plan_approval)
 
-    status_panel = StatusPanel(client.usage)
     skills = create_default_skills()
-    cmd_handler = CommandHandler(orchestrator, client, config, status_panel, skills)
+    cmd_handler = CommandHandler(orchestrator, client, config, skills=skills)
     completer = SlashCompleter(skills)
 
     session: PromptSession = PromptSession(
@@ -559,20 +560,11 @@ async def _prompt_loop(config: Config, client: DeepSeekClient) -> None:
             print_error("请设置 DEEPSEEK_API_KEY 后重新启动。")
             continue
 
-        printer = StreamPrinter(status_panel=status_panel)
-
-        async def on_status(task: Any, status: str) -> None:
-            task_id = task.id if task and hasattr(task, "id") else None
-            print_task_status(task_id, status)
-
+        printer = StreamPrinter()
         try:
-            result = await orchestrator.process(
-                text,
-                on_token=printer.on_token,
-                on_status=on_status,
-            )
+            with measured(orchestrator, "cli"):
+                result = await orchestrator.process(text, on_token=printer.on_token)
             printer.finish()
-            status_panel.refresh(force=True)
 
             if not printer.get_content() and result:
                 print_response(result)
@@ -583,7 +575,6 @@ async def _prompt_loop(config: Config, client: DeepSeekClient) -> None:
             last_interrupt = time.time()
         except BudgetExceeded as exc:
             printer.finish()
-            status_panel.refresh(force=True)
             console.print(str(exc), markup=False)
             console.print(client.usage.summary(), markup=False)
         except Exception as e:
@@ -593,11 +584,17 @@ async def _prompt_loop(config: Config, client: DeepSeekClient) -> None:
 
 def main() -> None:
     """Entry point for the CLI."""
+    if len(sys.argv) > 1 and sys.argv[1] in ("exec", "stats"):
+        from deep_coder.execution import main as execute
+
+        raise SystemExit(execute(sys.argv[1:]))
     if "--help" in sys.argv or "-h" in sys.argv:
         console.print("用法  deep-coder [选项]", markup=False)
         console.print()
         console.print("基于 DeepSeek 的中文编程助手")
         console.print()
+        console.print("  exec 任务       无交互执行，详见 deep-coder exec --help")
+        console.print("  stats           本机执行统计，详见 deep-coder stats --help")
         console.print("  --mode MODE    路由模式 auto（默认）、economy 或 quality")
         console.print("  --web          为本次会话启用搜索与网页抓取")
         console.print("  --documents    为本次会话启用文件解析与 OCR")

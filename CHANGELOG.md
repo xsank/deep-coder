@@ -1,5 +1,21 @@
 # 更新日志
 
+## 0.2.2
+
+2026-12-27
+
+- 新增 `deep-coder exec` 无交互执行，支持显式文件与命令授权、独立验收、JSON 输出、超时和工作区断点恢复。
+- 新增 `deep-coder stats`，按策略统计本机任务与评测报告中的费用、成功率和耗时，区分模型报告与独立检查。
+- 评测支持批次总预算、预检、断点续跑及显式结果缓存。判分前持久化补丁，支持在全新容器复评真实代码题，无需再次调用模型。
+- 无交互执行、IDE 服务和评测跳过终端渲染。续跑只对待执行和待判分的题目做前置检查。
+- 修复任务重试、成功和失败之间残留旧结果或错误的问题。恢复检查点时保留累计重试次数。
+- Auto 在补做时提示缺少修改的原因。连续两轮没有有效目标修改时提前停止，避免重复复核或升级 Pro。评测报告增加每轮写入和净变更统计。
+- README 评测表由历史逐题实测记录生成，持续集成会核对数据。
+
+升级前请关闭旧服务。独立程序可在 [GitHub Release](https://github.com/xsank/deep-coder/releases/tag/v0.2.2) 下载，也可安装 [CLI wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.2/deep_coder_cli-0.2.2-py3-none-any.whl)。请同步更新 [VS Code 插件](https://github.com/xsank/deep-coder/releases/download/v0.2.2/deep-coder-0.2.2.vsix)。
+
+[安装说明](https://github.com/xsank/deep-coder/blob/v0.2.2/README.md) · [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.2/SHA256SUMS) · [付费验收报告](https://github.com/xsank/deep-coder/blob/v0.2.2/benchmarks/RESULTS-0.2.2-acceptance.md) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.2.1...v0.2.2)
+
 ## 0.2.1
 
 2026-12-27

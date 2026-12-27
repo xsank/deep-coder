@@ -20,6 +20,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       - run: python scripts/check_version.py
+      - run: python scripts/benchmark_report.py
       - run: make lint coverage
       - run: python benchmarks/compare.py
       - run: python benchmarks/compare.py --suite real --variants auto

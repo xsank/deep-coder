@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from deep_coder.agent.routing import _FILES
@@ -69,14 +70,32 @@ def scope_plan(plan: Plan) -> bool:
     return needed
 
 
+@dataclass(frozen=True)
+class ChangeCheck:
+    paths: list[str]
+    error: str = ""
+    # Only a proven lack of target edits warrants a correction. A conflict or
+    # partial progress on a multi-file request must not trigger the same policy.
+    edit_gap: str = ""
+
+    def correction(self, request: str) -> str:
+        targets = ", ".join(dict.fromkeys(_FILES.findall(request)))[:240]
+        target_hint = f"原请求涉及 {targets}。" if targets else ""
+        return (
+            f"上轮{self.edit_gap}。{target_hint}"
+            "仅在本子任务获准修改时，先核对目标文件的当前内容，再用文件编辑工具"
+            "保存所需变更并确认差异。只读子任务保持只读，无法操作时说明原因。"
+        )
+
+
 def validate_changes(
     root: Path, records: list[FileSnapshot], request: str, required: bool, plan: Plan
-) -> tuple[list[str], str]:
+) -> ChangeCheck:
     """Use this request's first pre-images and actual current files, across rounds."""
     try:
         changes = SnapshotTracker.preflight(records, root)
     except (OSError, ValueError, RuntimeError) as exc:
-        return [], str(exc)
+        return ChangeCheck([], str(exc))
     paths = sorted(
         Path(s.file_path).relative_to(root).as_posix()
         for s in changes
@@ -84,13 +103,20 @@ def validate_changes(
     )
     required |= bool(records)
     if required and not paths:
-        return [], "未检测到本次任务的实际文件修改，请用文件工具保存变更。"
+        return ChangeCheck(
+            [],
+            "未检测到本次任务的实际文件修改，请用文件工具保存变更。",
+            "没有文件净变化" if records else "没有成功的文件写入",
+        )
     if required:
+        matched_request = False
         for description in [request] + [t.description for t in plan.tasks if t.requires_change]:
             targets = {Path(p) for p in _FILES.findall(description)}
             if not targets:
                 continue
             hits = {t for t in targets if any((root / path) == (root / t) for path in paths)}
+            if description == request and hits:
+                matched_request = True
             explicit_list = re.search(
                 r"(?:修改|编辑|更新|修复|change|edit|update|fix)\s*(?:以下|both\s+)?"
                 r"[\w./-]+\.\w+\s*(?:、|和|与|,|and\b)",
@@ -99,5 +125,9 @@ def validate_changes(
             )
             if not hits or (explicit_list and hits != targets):
                 missing = ", ".join(sorted(str(t) for t in targets - hits))
-                return paths, f"未检测到目标文件 {missing} 的实际修改。"
-    return paths, ""
+                return ChangeCheck(
+                    paths,
+                    f"未检测到目标文件 {missing} 的实际修改。",
+                    "" if matched_request or hits else "修改未命中目标文件",
+                )
+    return ChangeCheck(paths)

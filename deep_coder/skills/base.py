@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
-from deep_coder.tools.shell import subprocess_env
+from deep_coder.tools.git import run_git
 
 if TYPE_CHECKING:
     from deep_coder.agent.orchestrator import Orchestrator
@@ -53,21 +52,7 @@ class Skill(ABC):
         """Run the skill. Output is printed directly to console."""
         ...
 
-    async def _run_git(self, *args: str, cwd: str | None = None) -> tuple[int, str, str]:
-        proc = await asyncio.create_subprocess_exec(
-            "git",
-            env=subprocess_env(),
-            *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=cwd,
-        )
-        stdout, stderr = await proc.communicate()
-        return (
-            proc.returncode or 0,
-            stdout.decode("utf-8", errors="replace"),
-            stderr.decode("utf-8", errors="replace"),
-        )
+    _run_git = staticmethod(run_git)
 
     async def _run_shell(
         self,

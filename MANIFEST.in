@@ -1,8 +1,14 @@
 include CHANGELOG.md
 include benchmarks/compare.py
+include benchmarks/batch.py
+include benchmarks/patches.py
+include scripts/benchmark_report.py
 include scripts/smoke_deepseek.py
 include benchmarks/regressions.py
 recursive-include benchmarks/fixtures *.txt
 include benchmarks/RESULTS-0.2.1.md
 include benchmarks/results/0.2.1-live.json
 include benchmarks/results/0.2.1-budget.json
+include benchmarks/RESULTS-0.2.2-acceptance.md
+include benchmarks/results/0.2.2-acceptance.json
+include benchmarks/results/0.2.2-p0.json

@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
-from deep_coder.tools.shell import subprocess_env
+from deep_coder.tools.git import run_git
 from deep_coder.tools.workspace import private
 
 _SKIP_DIRS = frozenset(
@@ -64,17 +64,9 @@ class ProjectContext:
 
 async def _run_git(cwd: str, *args: str) -> tuple[int, str]:
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "git",
-            env=subprocess_env(),
-            *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=cwd,
-        )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-        return proc.returncode or 0, stdout.decode("utf-8", errors="replace").strip()
-    except (asyncio.TimeoutError, FileNotFoundError, OSError):
+        code, output, _ = await asyncio.wait_for(run_git(*args, cwd=cwd), timeout=5)
+        return code, output.strip()
+    except (asyncio.TimeoutError, OSError):
         return 1, ""
 
 

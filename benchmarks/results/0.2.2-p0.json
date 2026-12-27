@@ -1,0 +1,267 @@
+{
+  "run_id": "v022-p0-20261227-154239",
+  "mode": "live",
+  "suite": "real",
+  "jobs": 1,
+  "verifier": "docker",
+  "regraded": false,
+  "budget_per_trial": 0.08,
+  "total_budget": 0.32,
+  "spent_cny": 0.14887716,
+  "new_cost_cny": 0.14887716,
+  "uncertain_cny": 0.0,
+  "pending": 0,
+  "cached": 0,
+  "config": {
+    "suite": "real",
+    "variants": [
+      "auto",
+      "flash"
+    ],
+    "repeat": 1,
+    "budget": 0.08,
+    "timeout": 240,
+    "docker": false,
+    "cases": [
+      "dag",
+      "retry"
+    ],
+    "baseline": "7c19de3482fb51579e5bac99b502487d5fd844207c1bf7c0f80bffab67002e4d",
+    "implementation": "49710de2405afa0807ad453823ac180d3a5041108fa0b414931fcc96982beafb",
+    "live": true,
+    "verifier": "docker",
+    "image": "sha256:466c0182639be3c46be2bd95edae0a22e92ff39913aeca0fc8b6c1b22942dccb",
+    "off_peak_dates": [],
+    "models": {
+      "pro_model": "deepseek-v4-pro",
+      "flash_model": "deepseek-flash",
+      "max_tokens": 16384,
+      "temperature": 0.0,
+      "reasoning_effort": "high",
+      "context_limit": 900000
+    }
+  },
+  "summary": {
+    "auto": {
+      "runs": 2,
+      "verified": 2,
+      "unverified": 0,
+      "passed": 2,
+      "completed": 2,
+      "pass_rate": 1.0,
+      "completion_rate": 1.0,
+      "reported": 2,
+      "passed_unreported": 0,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "statuses": {
+        "complete": 2
+      },
+      "p50": 24.220950000000002,
+      "p95": 34.4042,
+      "mean_seconds": 24.220950000000002,
+      "total_cny": 0.05704896,
+      "requests": 14,
+      "mean_cny": 0.02852448,
+      "cny_per_completed": 0.02852448,
+      "cny_per_pass": 0.02852448,
+      "pro_requests": 0,
+      "flash_requests": 14,
+      "prompt_tokens": 46384,
+      "output_tokens": 11008,
+      "cached_tokens": 34048,
+      "pro_request_rate": 0.0,
+      "cache_hit_rate": 0.7340462228354605
+    },
+    "flash": {
+      "runs": 2,
+      "verified": 2,
+      "unverified": 0,
+      "passed": 1,
+      "completed": 1,
+      "pass_rate": 0.5,
+      "completion_rate": 0.5,
+      "reported": 1,
+      "passed_unreported": 0,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "statuses": {
+        "complete": 1,
+        "unverified": 1
+      },
+      "p50": 34.3748,
+      "p95": 40.106,
+      "mean_seconds": 34.3748,
+      "total_cny": 0.0918282,
+      "requests": 20,
+      "mean_cny": 0.0459141,
+      "cny_per_completed": 0.0918282,
+      "cny_per_pass": 0.0918282,
+      "pro_requests": 0,
+      "flash_requests": 20,
+      "prompt_tokens": 56345,
+      "output_tokens": 17338,
+      "cached_tokens": 34560,
+      "pro_request_rate": 0.0,
+      "cache_hit_rate": 0.6133640961930961
+    }
+  },
+  "trials": [
+    {
+      "case": "dag",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00861 → Flash 执行 → Flash 复核 → 验收格式无效，Flash 更正 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 34.4042,
+      "error": null,
+      "cost_cny": 0.04019836,
+      "requests": 8,
+      "prompt_tokens": 29827,
+      "output_tokens": 8269,
+      "cached_tokens": 23168,
+      "flash_requests": 8,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "057df990e245ce9ef4d89b110690caf5395fe084e40ae89ad58d42656f55b451",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3672
+    },
+    {
+      "case": "dag",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00861 → 预留复核 ¥0.00899 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 40.106,
+      "error": null,
+      "cost_cny": 0.05296436,
+      "requests": 10,
+      "prompt_tokens": 39209,
+      "output_tokens": 9899,
+      "cached_tokens": 26368,
+      "flash_requests": 10,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "9eafe5d048722b105a12f19fab459ef4fe990a05ddbcb1c895d7504edf2290b7",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.368
+    },
+    {
+      "case": "retry",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00860 → Flash 执行 → Flash 复核 → 预留复核 ¥0.00937 → Flash 执行 → Flash 复核 → 预留复核 ¥0.00937 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 0,
+          "unresolved_tool_errors": 0,
+          "net_files": 0,
+          "edit_gap": "没有成功的文件写入"
+        },
+        {
+          "write_attempts": 0,
+          "unresolved_tool_errors": 0,
+          "net_files": 0,
+          "edit_gap": "没有成功的文件写入"
+        },
+        {
+          "write_attempts": 0,
+          "unresolved_tool_errors": 0,
+          "net_files": 0,
+          "edit_gap": "没有成功的文件写入"
+        }
+      ],
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [],
+      "reported": false,
+      "seconds": 28.6436,
+      "error": null,
+      "cost_cny": 0.038863840000000004,
+      "requests": 10,
+      "prompt_tokens": 17136,
+      "output_tokens": 7439,
+      "cached_tokens": 8192,
+      "flash_requests": 10,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false,
+      "false_complete": false,
+      "grading_seconds": 0.7655
+    },
+    {
+      "case": "retry",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00860 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 14.0377,
+      "error": null,
+      "cost_cny": 0.0168506,
+      "requests": 6,
+      "prompt_tokens": 16557,
+      "output_tokens": 2739,
+      "cached_tokens": 10880,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "2a3fa84112d577b6d1e014defef2f1c37938ba3e0e31523319a3e2f359036367",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 1.1684
+    }
+  ]
+}

@@ -326,3 +326,134 @@ async def test_implicit_request_cannot_claim_files_edited_in_verdict():
     await o.process("接着做上面的事")
     assert o.last_status != "complete"
     assert "实际文件修改" in o.conversation[-1]["content"]
+
+
+MORE = block({"status": "continue", "reason": "需修复减法"}) + "\n" + one_task("again")
+
+
+@pytest.mark.parametrize(
+    "actions",
+    [
+        [],
+        [call("read_file", file_path="sample.py")],
+        [write(ORIGINAL)],
+        [write(), write(ORIGINAL)],
+        [write("log", "note.txt")],
+    ],
+)
+async def test_auto_stops_after_two_rounds_without_target_edit(actions):
+    o = agent(
+        one_task("one"), *actions, "done", MORE, *actions, "done", MORE, write(), "ok", COMPLETE
+    )
+    await o.process(REQUEST)
+    assert len(o.client.log) == 4 + 2 * len(actions)
+    assert o.last_status == "unverified"
+    assert "连续两轮" in o.conversation[-1]["content"]
+    assert "停止补做" in o.route_summary() and "升级 Pro" not in o.route_summary()
+    assert o._on_plan_approval.await_count == 2
+    assert Path("sample.py").read_text() == ORIGINAL
+
+
+async def test_auto_corrective_followup_passes_target_and_recovers():
+    o = agent(PLAN, "已修复", MORE, write(), "done", COMPLETE)
+    await o.process(REQUEST)
+    assert o.last_status == "complete"
+    assert "上轮" in o.client.log[3][1][0]["content"]
+    assert "sample.py" in o.client.log[3][1][0]["content"]
+    assert o._on_plan_approval.await_count == 2
+    o._on_approve.assert_awaited_once()
+    assert Path("sample.py").read_text() == FIXED
+
+
+async def test_auto_no_edit_streak_survives_worker_interruption():
+    from deep_coder.client import BudgetExceeded
+
+    o = durable(one_task("one"), "done", MORE, BudgetExceeded("paused"))
+    with pytest.raises(BudgetExceeded):
+        await o.process(REQUEST)
+    restored = durable("done", MORE, write(), "ok", COMPLETE)
+    await restored.workspace_command("/restore", "")
+    assert len(restored.client.log) == 1
+    assert "连续两轮" in restored.conversation[-1]["content"]
+    assert restored.last_status == "unverified"
+
+
+async def test_auto_resume_review_does_not_count_same_round_twice():
+    from deep_coder.client import BudgetExceeded
+
+    o = durable(one_task("one"), "done", BudgetExceeded("paused"))
+    with pytest.raises(BudgetExceeded):
+        await o.process(REQUEST)
+    restored = durable(MORE, write(), "ok", COMPLETE)
+    await restored.workspace_command("/restore", "")
+    assert restored.last_status == "complete"
+    assert Path("sample.py").read_text() == FIXED
+
+
+async def test_auto_edit_followed_by_read_only_review_can_finish():
+    o = agent(one_task("one"), "done", MORE, write(), "ok", MORE, "reviewed", COMPLETE)
+    await o.process(REQUEST)
+    assert o.last_status == "complete"
+    assert "停止补做" not in o.route_summary()
+    assert Path("sample.py").read_text() == FIXED
+
+
+async def test_partial_edit_across_rounds_does_not_stop_auto():
+    o = agent(
+        one_task("one"),
+        "done",
+        MORE,
+        write(),
+        "fixed",
+        MORE,
+        write("second", "second.py"),
+        "added second",
+        COMPLETE,
+    )
+    await o.process("请修改 sample.py 和 second.py")
+    assert o.last_status == "complete"
+    assert [d["net_files"] for d in o.last_rounds] == [0, 1, 2]
+    assert not o.last_rounds[1]["edit_gap"]
+
+
+async def test_edit_diagnostics_count_attempts_without_recording_content():
+    missing = call("edit_file", file_path="sample.py", old_string="private", new_string="other")
+    o = agent(PLAN, missing, "failed", COMPLETE)
+    await o.process(REQUEST)
+    assert o.last_rounds == [
+        dict(write_attempts=1, unresolved_tool_errors=1, net_files=0, edit_gap="没有成功的文件写入")
+    ]
+
+
+async def test_auto_corrective_followup_still_needs_approval():
+    o = agent(PLAN, "no edit", MORE, write())
+    o.set_approve_handler(AsyncMock(return_value=False))
+    await o.process(REQUEST)
+    assert o.last_denied and o.last_status == "unverified"
+    assert Path("sample.py").read_text() == ORIGINAL
+    assert len(o.client.log) == 4
+
+
+async def test_old_checkpoint_discards_stale_result_and_keeps_retry_count():
+    import json
+
+    from deep_coder.agent.task import TaskStatus
+
+    o = durable(one_task("task"), RuntimeError("first"), RuntimeError("second"), COMPLETE)
+    await o.process(REQUEST)
+    store = o.checkpoints
+    path = store._path(o.last_run_id)
+    saved = json.loads(path.read_text())
+    plan = saved["run"]["plan"]
+    plan.pop("diagnostics")
+    item = plan["tasks"][0]
+    item.pop("write_attempts")
+    item["result"] = "stale result"
+    path.write_text(json.dumps(saved))
+    run = store.load(o.last_run_id)
+    task = run.plan.tasks[0]
+    assert task.status == TaskStatus.FAILED and task.error == "second"
+    assert task.result is None and task.write_attempts == 0
+    run.prepare_resume()
+    assert task.status == TaskStatus.PENDING and task.retry_count == 1
+    assert task.result is task.error is None

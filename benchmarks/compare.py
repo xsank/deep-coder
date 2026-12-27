@@ -8,30 +8,32 @@ edits only in isolated Docker containers.
 from __future__ import annotations
 
 import argparse
-import ast
 import asyncio
 import contextlib
-import io
 import json
 import math
 import multiprocessing
-import statistics
+import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 
 from deep_coder.agent.orchestrator import Orchestrator
 from deep_coder.agent.routing import FLASH, PRO, Route, choose_route
-from deep_coder.client import DeepSeekClient
+from deep_coder.client import COST_PER_MILLION, BudgetExceeded, DeepSeekClient
 from deep_coder.config import DEFAULT_BASE_URL, Config
-from deep_coder.display import console
+from deep_coder.reporting import counters, summarize, table
 from deep_coder.tools.base import ToolRegistry
 from deep_coder.tools.file_ops import EditFileTool, ReadFileTool, WriteFileTool
 
 if __package__:
-    from . import regressions
+    from . import batch, patches, regressions
 else:
+    import batch
+    import patches
     import regressions
 
 VARIANTS = {
@@ -68,19 +70,6 @@ CASES = {
         },
     ),
 }
-
-
-def matches(root, files):
-    if {p.name for p in root.iterdir()} != set(files):
-        return False
-    try:
-        return all(
-            ast.dump(ast.parse((root / name).read_text(encoding="utf-8")))
-            == ast.dump(ast.parse(goal))
-            for name, (_, goal) in files.items()
-        )
-    except (OSError, SyntaxError, ValueError):
-        return False
 
 
 def replay(files, case):
@@ -142,7 +131,9 @@ async def trial(case, variant, args):
 
     cfg.agent.budget_cny = args.budget
     if args.live:
+        cfg.model = cfg.model.model_copy(update=args.models)
         cfg.model.api_key = args.api_key
+        cfg.agent.off_peak_dates = args.off_peak_dates
     client = DeepSeekClient(cfg)
     if not args.live:
         client.collect_stream = replay(files, case)
@@ -152,8 +143,8 @@ async def trial(case, variant, args):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         for name, (original, _) in files.items():
-            (root / name).write_text(original + "\n", encoding="utf-8")
-        agent = Orchestrator(client, cfg, registry, router=router)
+            (root / name).write_bytes((original + "\n").encode())
+        agent = Orchestrator(client, cfg, registry, router=router, terminal=False)
         agent.set_cwd(folder)
         # No global/store, project notes or previous conversation in a benchmark.
         agent._prompt_cache_loaded = True
@@ -161,167 +152,385 @@ async def trial(case, variant, args):
         start = time.monotonic()
         error = None
         try:
-            with console.capture(), contextlib.redirect_stdout(io.StringIO()):
-                await asyncio.wait_for(
-                    agent.process(prompt + " 仅修改指定内容，无需测试。文件为 " + ", ".join(files)),
-                    timeout=args.timeout,
-                )
+            await asyncio.wait_for(
+                agent.process(prompt + " 仅修改指定内容，无需测试。文件为 " + ", ".join(files)),
+                timeout=args.timeout,
+            )
+        except BudgetExceeded:
+            error = "budget"
         except Exception as exc:
-            error = "budget" if "预算" in str(exc) else type(exc).__name__
+            error = type(exc).__name__
         finally:
             await client.aclose()
         elapsed = time.monotonic() - start
-        if real:
-            passed = False
-            if {p.name for p in root.iterdir()} == set(files) and all(
-                (root / name).is_file() and (root / name).stat().st_size <= 262144 for name in files
-            ):
-                candidate = {name: (root / name).read_text(encoding="utf-8") for name in files}
-                passed = regressions.verify(case, candidate, docker=args.live or args.docker)
-        else:
-            passed = matches(root, files)
-        reported = agent.last_status == "complete"
-        return dict(
+        if agent.last_timed_out and not error and agent.last_status != "complete":
+            error = "TimeoutError"
+        usage = counters(client.usage)
+        row = dict(
             case=case,
             variant=variant,
             route=agent.route_summary(),
+            rounds=agent.last_rounds,
             agent_status=agent.last_status,
             budget_reached=(client.usage.total_cost >= args.budget) if args.live else None,
             net_changes=[Path(path).name for path, _, _ in registry.snapshots.get_diffs()],
-            passed=passed,
-            reported=reported,
-            false_complete=reported and not passed,
+            reported=agent.last_status == "complete",
             seconds=round(elapsed, 4),
             error=error,
-            cost_cny=client.usage.total_cost if args.live else None,
-            requests=client.usage.total_requests if args.live else None,
-            prompt_tokens=client.usage.total_prompt_tokens if args.live else None,
-            output_tokens=client.usage.total_completion_tokens if args.live else None,
-            cached_tokens=client.usage.cached_tokens if args.live else None,
-            flash_requests=client.usage.flash_requests if args.live else None,
-            pro_requests=client.usage.pro_requests if args.live else None,
-            estimated_requests=client.usage.estimated_requests if args.live else None,
+            **{k: v if args.live else None for k, v in usage.items()},
         )
-
-
-def summarize(rows):
-    summary = {}
-    for key in VARIANTS:
-        items = [row for row in rows if row["variant"] == key]
-        if not items:
-            continue
-        success = sum(i["passed"] for i in items)
-        completed = sum(i["passed"] and i["reported"] for i in items)
-        times = sorted(i["seconds"] for i in items)
-        cost = sum(i["cost_cny"] for i in items) if items[0]["cost_cny"] is not None else None
-        summary[key] = dict(
-            runs=len(items),
-            passed=success,
-            completed=completed,
-            pass_rate=success / len(items),
-            completion_rate=completed / len(items),
-            budget_stops=sum(i["error"] == "budget" for i in items),
-            timeouts=sum(i["error"] == "TimeoutError" for i in items),
-            reported=sum(i["reported"] for i in items),
-            passed_unreported=sum(i["passed"] and not i["reported"] for i in items),
-            false_complete=sum(i["false_complete"] for i in items),
-            errors=sum(i["error"] is not None for i in items),
-            p50=statistics.median(times),
-            p95=times[math.ceil(len(times) * 0.95) - 1],
-            total_cny=cost,
-            requests=sum(i["requests"] for i in items) if cost is not None else None,
-            cny_per_completed=cost / completed if cost is not None and completed else None,
-            cny_per_pass=cost / success if cost is not None and success else None,
-        )
-    return summary
+        return row, patches.capture(root, files)
 
 
 def _run_one(job):
     case, variant, repeat, args = job
-    row = asyncio.run(trial(case, variant, args))
+    row, patch = asyncio.run(trial(case, variant, args))
     row["repeat"] = repeat
-    return row
+    return row, patch
 
 
-def run(args):
-    rows = []
-    cases = regressions.CASES if args.suite == "real" else CASES
-    if args.suite == "real":
-        for case, (_, files) in cases.items():
-            for i in (0, 1):
-                code = {k: pair[i] for k, pair in files.items()}
-                if regressions.verify(case, code, docker=args.live or args.docker) != bool(i):
-                    raise SystemExit(f"评测前置检查失败 {case}，请检查初始代码、参考实现与运行环境")
-    jobs = []
+def jobs(args):
     for repeat in range(args.repeat):
-        for n, case in enumerate(cases):
+        for n, case in enumerate(args.cases):
             offset = (n + repeat) % len(args.variants)
             for variant in args.variants[offset:] + args.variants[:offset]:
-                jobs.append((case, variant, repeat + 1, args))
-    with contextlib.ExitStack() as stack:
-        if args.jobs > 1:
-            pool = stack.enter_context(multiprocessing.get_context("spawn").Pool(args.jobs))
-            results = pool.imap_unordered(_run_one, jobs)
+                yield f"{case}-{variant}-{repeat + 1}", (case, variant, repeat + 1, args)
+
+
+def preflight(cases, docker):
+    for case, (_, files) in cases.items():
+        for i in (0, 1):
+            code = {k: pair[i] for k, pair in files.items()}
+            if regressions.verify(case, code, docker=docker) != bool(i):
+                raise ValueError(f"评测前置检查失败 {case}，请检查初始代码、参考实现与运行环境")
+
+
+def judge(row, patch, files, args):
+    start = time.monotonic()
+    passed = patches.grade(
+        row["case"],
+        files,
+        patch,
+        real=args.suite == "real",
+        docker=args.docker or args.live or bool(args.regrade),
+    )
+    return dict(
+        row,
+        passed=passed,
+        false_complete=row["reported"] and not passed,
+        grading_seconds=round(time.monotonic() - start, 4),
+    )
+
+
+def schedule(pending, ledger, slots, amount, finish):
+    """Reserve a full per-trial ceiling in the parent before submitting any work."""
+    if not pending:
+        return
+    if slots == 1:
+        for key, job in pending.items():
+            if not ledger.reserve(key, amount):
+                break
+            finish(key, *_run_one(job))
+        return
+    with ProcessPoolExecutor(slots, mp_context=multiprocessing.get_context("spawn")) as pool:
+        active = {}
+        queue = iter(pending)
+        key = next(queue, None)
+        try:
+            while key or active:
+                while key and len(active) < slots and ledger.reserve(key, amount):
+                    active[pool.submit(_run_one, pending[key])] = key
+                    key = next(queue, None)
+                if not active:
+                    break
+                done, _ = wait(active, return_when=FIRST_COMPLETED)
+                for future in done:
+                    finish(active.pop(future), *future.result())
+        finally:
+            # A verifier failure must not throw away other paid results already
+            # in flight. Keep their patches pending for the next --resume.
+            if active:
+                wait(active)
+                for future, name in active.items():
+                    if not future.cancelled() and future.exception() is None:
+                        ledger.stage(name, *future.result())
+
+
+def report(args, config, ledger, results, new_cost):
+    pending = len(args.cases) * len(args.variants) * args.repeat - len(results)
+    return dict(
+        run_id=args.name,
+        mode="live" if args.live else "replay",
+        suite=args.suite,
+        jobs=args.jobs,
+        verifier=config["verifier"],
+        regraded=bool(args.regrade),
+        budget_per_trial=args.budget if args.live else None,
+        total_budget=ledger.limit,
+        spent_cny=ledger.spent,
+        new_cost_cny=new_cost,
+        uncertain_cny=ledger.state["uncertain"],
+        pending=pending,
+        cached=sum(r.get("cached", False) for r in results),
+        config=config,
+        summary=summarize(results),
+        trials=results,
+    )
+
+
+def process(args, config, cases, ledger, cfg):
+    tasks = dict(jobs(args))
+    recorded = ledger.rows.keys() | ledger.pending.keys()
+    if recorded - tasks.keys():
+        raise ValueError("批次包含未知任务")
+
+    def check_cases(keys):
+        if keys and args.suite == "real":
+            needed = {tasks[key][0] for key in keys}
+            preflight(
+                {k: v for k, v in cases.items() if k in needed}, config["verifier"] == "docker"
+            )
+
+    before = ledger.spent
+    if args.regrade:
+        rows = []
+        check_cases(recorded)
+        for key, (case, _, _, _) in tasks.items():
+            row = ledger.rows.get(key) or ledger.pending.get(key)
+            if row:
+                patch = batch.read_patch(ledger.folder, key, row)
+                rows.append(judge(row, patch, cases[case][1], args))
+        if not rows:
+            raise ValueError("此批次没有可供复评的记录")
+        return report(args, config, ledger, rows, 0.0)
+
+    # Never reuse a sample in an explicitly repeated experiment.
+    use_cache = args.cache and args.repeat == 1
+    base = {k: v for k, v in config.items() if k not in {"cases", "variants", "repeat"}}
+
+    def cache_path(key):
+        identity = batch.fingerprint([base, key])
+        return args.runs_dir / "cache" / (identity + ".json"), identity
+
+    pending = {}
+    hits = {}
+    for key, job in tasks.items():
+        if key in recorded:
+            continue
+        hit = batch.cached(*cache_path(key)) if use_cache else None
+        if hit:
+            hits[key] = hit
         else:
-            results = map(_run_one, jobs)
-        for row in results:
-            rows.append(row)
-            if args.live:
-                print(json.dumps(row, ensure_ascii=False), file=sys.stderr, flush=True)
-    print(
-        json.dumps(
-            {
-                "mode": "live" if args.live else "replay",
-                "suite": args.suite,
-                "jobs": args.jobs,
-                "verifier": (
-                    ("docker" if args.live or args.docker else "reference-only")
-                    if args.suite == "real"
-                    else "ast"
-                ),
-                "budget_per_trial": args.budget if args.live else None,
-                "summary": summarize(rows),
-                "trials": rows,
-            },
-            indent=2,
-            ensure_ascii=False,
+            pending[key] = job
+    amount = args.budget if args.live else 0
+    if args.dry_run:
+        return dict(
+            run_id=args.name,
+            dry_run=True,
+            live=args.live,
+            docker_ready=(bool(config["image"]) if config["verifier"] == "docker" else None),
+            total=len(tasks),
+            finished=len(ledger.rows),
+            cached=len(hits),
+            awaiting_grade=len(ledger.pending),
+            pending=len(pending),
+            budget_per_trial=amount,
+            total_budget=ledger.limit,
+            spent_cny=ledger.spent,
+            uncertain_cny=ledger.state["uncertain"],
+            remaining_cny=(
+                max(0, ledger.limit - ledger.committed) if ledger.limit is not None else None
+            ),
+            pending_ceiling_cny=amount * len(pending),
         )
-    )
-    if not args.live and any(not r["passed"] or not r["reported"] or r["error"] for r in rows):
-        raise SystemExit(1)
 
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--live", action="store_true", help="Send fixtures to DeepSeek, incurs costs"
-    )
-    parser.add_argument("--suite", choices=("smoke", "real"), default="smoke")
-    parser.add_argument(
-        "--docker", action="store_true", help="Use Docker even for real-suite reference replay"
-    )
-    parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS), default=list(VARIANTS))
-    parser.add_argument("--repeat", type=int, default=1)
-    parser.add_argument("--budget", type=float, default=1.0, help="Soft limit per trial in CNY")
-    parser.add_argument(
-        "--jobs",
-        type=int,
-        choices=range(1, 9),
-        default=1,
-        help="Independent trial processes, separate from worker concurrency",
-    )
-    parser.add_argument("--timeout", type=int, default=240)
-    args = parser.parse_args()
-    if not math.isfinite(args.budget) or min(args.repeat, args.budget, args.timeout) <= 0:
-        parser.error("repeat, budget and timeout must be positive")
-    if args.live:
-        cfg = Config.load()
+    if not ledger.can_reserve(amount):
+        pending.clear()
+    if args.live and pending:
         if not cfg.has_api_key or cfg.model.base_url.rstrip("/") not in (
             DEFAULT_BASE_URL,
             DEFAULT_BASE_URL + "/v1",
         ):
-            parser.error("请配置 DeepSeek 官方地址与密钥后再执行 --live")
+            raise ValueError("请配置 DeepSeek 官方地址与密钥后再执行 --live")
         args.api_key = cfg.model.api_key
-        if cfg.agent.budget_cny:
-            args.budget = min(args.budget, cfg.agent.budget_cny)
-    run(args)
+    # Cache entries have already been graded. Persist the whole group once.
+    for key, hit in hits.items():
+        row = dict(hit["row"], cached=True)
+        ledger.save_patch(key, row, hit["patch"])
+        ledger.rows[key] = row
+    ledger.flush()
+    check_cases(pending.keys() | ledger.pending.keys())
+
+    def finish(key, row, patch):
+        if key not in ledger.pending:
+            ledger.stage(key, row, patch)
+        row = judge(row, patch, cases[row["case"]][1], args)
+        ledger.finish(key, row)
+        if use_cache and not row["error"] and patch is not None:
+            batch.cache_result(*cache_path(key), row, patch)
+        if args.live:
+            print(json.dumps(row, ensure_ascii=False), file=sys.stderr, flush=True)
+
+    for key, row in list(ledger.pending.items()):
+        finish(key, row, batch.read_patch(ledger.folder, key, row))
+    schedule(pending, ledger, args.jobs, amount, finish)
+    rows = [ledger.rows[key] for key in tasks if key in ledger.rows]
+    return report(args, config, ledger, rows, round(ledger.spent - before, 10))
+
+
+DEFAULTS = dict(
+    suite="smoke",
+    variants=list(VARIANTS),
+    repeat=1,
+    budget=1.0,
+    timeout=240,
+    docker=False,
+    cases=None,
+)
+
+
+def prepare(args, old):
+    resume = bool(args.resume or args.regrade)
+    if args.regrade and (args.live or args.total_budget or args.cache or args.dry_run):
+        raise ValueError("--regrade 只读取已保存的补丁，不接受付费、缓存或预算选项")
+    if resume:
+        if not args.regrade and not args.dry_run and args.live != old["live"]:
+            raise ValueError("恢复付费批次必须显式提供 --live，离线批次不能转为付费")
+        args.live = old["live"]
+    if not resume and args.budget is None and args.total_budget is not None and args.live:
+        args.budget = min(DEFAULTS["budget"], args.total_budget)
+    for key, default in DEFAULTS.items():
+        value = getattr(args, key)
+        if resume and value is not None and value != old[key]:
+            raise ValueError(f"恢复或复评时不得改变参数 {key}")
+        if value is None:
+            setattr(args, key, old.get(key, default))
+    if (
+        any(
+            not math.isfinite(x) or x <= 0
+            for x in [args.repeat, args.budget, args.timeout, args.total_budget or 1]
+        )
+        or args.total_budget == 0
+    ):
+        raise ValueError("预算、重复次数和超时必须是有限正数")
+    source = regressions.CASES if args.suite == "real" else CASES
+    if not args.cases:
+        args.cases = list(source)
+    if set(args.cases) - source.keys() or len(set(args.cases)) != len(args.cases):
+        raise ValueError("题目不存在或重复")
+    if len(set(args.variants)) != len(args.variants):
+        raise ValueError("策略不能重复")
+    cases = {name: source[name] for name in args.cases}
+    baseline = batch.fingerprint(
+        {k: [p, {n: v[0] for n, v in f.items()}] for k, (p, f) in source.items()}
+    )
+    docker = args.suite == "real" and (args.live or args.docker or args.regrade)
+    verifier = ("docker" if docker else "reference-only") if args.suite == "real" else "ast"
+    image = None
+    if docker:
+        cmd = ["docker", "image", "inspect", regressions.IMAGE, "--format", "{{.Id}}"]
+        try:
+            info = subprocess.run(cmd, text=True, capture_output=True, timeout=15)
+            image = info.stdout.strip() if info.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired):
+            if not args.dry_run:
+                raise
+
+        if not image and not args.dry_run:
+            raise ValueError(f"请先准备 Docker 本地镜像 {regressions.IMAGE}")
+    if args.regrade:
+        if old["baseline"] != baseline:
+            raise ValueError("初始代码或题面不匹配，不能复评")
+        return (
+            dict(old, verifier=verifier, image=image, regrader=batch.implementation()),
+            cases,
+            None,
+        )
+    cfg = Config.load() if args.live else Config()
+    if cfg.agent.budget_cny and args.live:
+        args.budget = min(args.budget, cfg.agent.budget_cny)
+    args.off_peak_dates = cfg.agent.off_peak_dates
+    # Reproduce the configured model pair without copying any key or endpoints
+    # into the report. The benchmark contacts the official endpoint only.
+    args.models = cfg.model.model_dump(exclude={"api_key", "base_url"})
+    if args.live and any(
+        args.models[k] not in COST_PER_MILLION for k in ("flash_model", "pro_model")
+    ):
+        raise ValueError("当前模型缺少计价信息，无法执行预算评测")
+
+    config = dict(
+        **{k: getattr(args, k) for k in DEFAULTS},
+        baseline=baseline,
+        implementation=batch.implementation(),
+        live=args.live,
+        verifier=verifier,
+        image=image,
+        off_peak_dates=args.off_peak_dates,
+        models=args.models,
+    )
+    return config, cases, cfg
+
+
+def run(args):
+    args.name = args.resume or args.regrade or args.run_id or "run-" + uuid.uuid4().hex[:12]
+    folder = batch.run_directory(args.runs_dir, args.name)
+    if (args.resume or args.regrade) and not (folder / "state.json").is_file():
+        raise ValueError("找不到批次记录")
+    with contextlib.nullcontext() if args.dry_run else batch.locked(folder):
+        state = batch.load(folder / "state.json") if args.resume or args.regrade else None
+        old = state["config"] if state is not None else {}
+        config, cases, cfg = prepare(args, old)
+        ledger = batch.Ledger(
+            folder, old if args.regrade else config, args.total_budget, state=state
+        )
+        if not args.dry_run:
+            print(f"批次 {args.name} · {folder}", file=sys.stderr, flush=True)
+        data = process(args, config, cases, ledger, cfg)
+        if not args.dry_run:
+            name = "regrade" if args.regrade else "report"
+            batch.save(folder / (name + ".json"), data)
+            batch.atomic(folder / (name + ".md"), (table(data["summary"]) + "\n").encode())
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+    if not args.dry_run:
+        if data["pending"] and not args.regrade:
+            print("预算不足以预留下一题，请提高 --total-budget 后 --resume", file=sys.stderr)
+            return 3
+        if not args.live and any(
+            not r["passed"] or not r["reported"] or r["error"] for r in data["trials"]
+        ):
+            return 1
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--live", action="store_true", help="向 DeepSeek 发送评测题目并付费")
+    parser.add_argument("--suite", choices=("smoke", "real"))
+    parser.add_argument(
+        "--docker", action="store_true", default=None, help="离线 real 回放也使用 Docker"
+    )
+    parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS))
+    parser.add_argument("--cases", nargs="+", help="只运行指定题目")
+    parser.add_argument("--repeat", type=int)
+    parser.add_argument("--budget", type=float, help="单题人民币软预算，默认 1 元")
+    parser.add_argument("--total-budget", type=float, help="本批次人民币总预算，含历史支出")
+    parser.add_argument("--jobs", type=int, choices=range(1, 9), default=1)
+    parser.add_argument("--timeout", type=int)
+    parser.add_argument("--runs-dir", type=Path, default=Path.home() / ".deep-coder" / "benchmarks")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--run-id", help="新批次 ID")
+    action.add_argument("--resume", help="从已保存的批次继续")
+    action.add_argument("--regrade", help="只复评补丁，不调用模型")
+    parser.add_argument("--cache", action="store_true", help="跨批次读写匹配的结果缓存")
+    parser.add_argument("--dry-run", action="store_true", help="仅输出任务和预算预检")
+    args = parser.parse_args(argv)
+    try:
+        return run(args)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+        parser.error(str(exc))
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

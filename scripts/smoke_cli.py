@@ -151,13 +151,47 @@ def run():
             proc.expect_exact("you>")
             proc.sendline("/exit")
             proc.expect(pexpect.EOF)
+            assert "OK" in requests[4]["messages"][-1]["content"]
+            # Repeat through the real non-interactive entry point. No model shell
+            # grant is needed when the caller specifies the independent check.
+            requests.clear()
+            parts.pop(3)
+            file.write_text("def sub(a, b):\n    return a + b\n")
+            result = subprocess.run(
+                [
+                    "deep-coder",
+                    "exec",
+                    "--allow-write",
+                    "--verify",
+                    "python -m unittest -q",
+                    "--output",
+                    "json",
+                    "Fix the sample subtraction bug.",
+                ],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                env=env,
+                cwd=root,
+                timeout=30,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            row = json.loads(result.stdout)
+            assert row["verified"] and row["reported"] and row["usage"]["requests"] == 5
+            assert row["changes"]["files"] == ["sample.py"]
+            stats = subprocess.check_output(
+                ["deep-coder", "stats", "--format", "json"],
+                env=env,
+                cwd=root,
+                timeout=20,
+            )
+            total = json.loads(stats)["total"]
+            assert total["runs"] == 2 and total["completed"] == 1
         finally:
             proc.close(force=True)
             srv.shutdown()
         assert proc.exitstatus == 0
         after = subprocess.run(test, env=env, cwd=root, capture_output=True)
         assert after.returncode == 0, after.stderr
-        assert "OK" in requests[4]["messages"][-1]["content"]
         print("PASS. Unit test failed before, passed inside agent and independently afterwards.")
         print([call["model"] for call in requests])
 

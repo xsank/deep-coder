@@ -11,11 +11,15 @@
 - `cli.py`、`display.py` 和 `skills/` 负责终端体验。`server.py` 与 `plugins/vscode` 配套，变更消息时同步前后端与 WebSocket 集成测试。
 - `make check` 检查 Python、测试、版本与离线回放。`make coverage` 报告整个 Python 包的覆盖率。`make vscode` 打包扩展。
 
-## 发布 0.2.1
+- `execution.py` 负责 `exec` 和 `stats`。无交互模式只接受本次显式授权，保留工作区限制。验收结果来自调度器，禁止从模型返回文本推断。`reporting.py` 只保存计量数据。
+- `benchmarks/batch.py` 由父进程在派发前写入预算预留。`patches.py` 只重放题目文件。`real` 实测和补丁复评仅允许在 Docker 执行候选代码。不要将批次目录提交到仓库。
+- 更新评测基线时同步 `scripts/benchmark_report.py` 的数据源与 README 版本说明，运行 `python scripts/benchmark_report.py --write`。仅用可公开的实测逐题记录，区分回放、缓存及真实调用。
+
+## 发布 0.2.2
 
 1. 同步 `pyproject.toml`、`deep_coder/__init__.py`、插件 `package.json` 与 `package-lock.json`。更新项目和插件各自的 README、CHANGELOG，以及本文中的发布示例。项目更新日志最上方的二级标题使用版本号。
-2. 执行 `python scripts/check_version.py v0.2.1`、`make check`、`make vscode` 和 `python -m build`。检查打包内容，提交发布所需的改动。
-3. 在干净的 `main` 分支执行 `make release V=0.2.1`。脚本再次检查版本和测试，创建本地标签并原子推送分支与标签。若推送中断，先比较本地与远端引用，避免覆盖已有标签。
+2. 执行 `python scripts/check_version.py v0.2.2`、`make check`、`make vscode` 和 `python -m build`。检查打包内容，提交发布所需的改动。
+3. 在干净的 `main` 分支执行 `make release V=0.2.2`。脚本再次检查版本和测试，创建本地标签并原子推送分支与标签。若推送中断，先比较本地与远端引用，避免覆盖已有标签。
 4. 标签触发 `.github/workflows/release.yml`。GitHub Release 使用项目更新日志的当期内容，附带 wheel、源码包、各平台独立程序、VSIX 和校验文件。从 0.2.0 起只通过 GitHub Releases 分发。核对附件、安装说明和 `SHA256SUMS`，确认下载的 CLI 与插件版本一致。
 
 完整配置与操作边界见 README.md。不要把 API Key、构建产物、node_modules 或私有包源写入仓库。
