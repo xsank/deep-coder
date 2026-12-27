@@ -7,7 +7,7 @@ from pathlib import Path
 from deep_coder.reporting import summarize, table
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "benchmarks/results/0.2.1-budget.json"
+SOURCE = ROOT / "benchmarks/results/0.2.5-real.json"
 BEGIN = "<!-- benchmark:begin -->"
 END = "<!-- benchmark:end -->"
 

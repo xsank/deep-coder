@@ -88,7 +88,7 @@ def measured(agent, source):
         passed = agent.last_check
         reported = agent.last_status == "complete" and status is None
         if not status:
-            if agent.last_denied or agent.last_status == "rejected":
+            if agent.last_denied or agent.last_status in ("rejected", "approval_required"):
                 status = "approval_required"
             elif reported and passed:
                 status = "completed"

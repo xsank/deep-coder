@@ -7,6 +7,9 @@ include benchmarks/locate.py
 include benchmarks/batch.py
 include benchmarks/patches.py
 include scripts/benchmark_report.py
+include scripts/check_delivery.py
+include scripts/replay_acceptance.py
+include tests/__init__.py
 include scripts/smoke_deepseek.py
 include benchmarks/regressions.py
 recursive-include benchmarks/fixtures *.txt
@@ -34,3 +37,5 @@ include benchmarks/results/0.2.4-fix2-ts.json
 include benchmarks/RESULTS-0.2.4-fix4.md
 include benchmarks/results/0.2.4-fix3-ts.json
 include benchmarks/results/0.2.4-fix4-ts.json
+include benchmarks/RESULTS-0.2.5.md
+include benchmarks/results/0.2.5-*.json

@@ -2,6 +2,16 @@
 
 from pathlib import Path
 
+
+def file_version(path: Path) -> str:
+    """Detect replacements and in-place edits without reading the user's content."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return "absent"
+    return f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_mode}"
+
+
 PRIVATE = {
     ".git",
     ".deep-coder",

@@ -4,6 +4,8 @@
 
 ## 本地开发
 
+[0.2.5 发布前三批付费实测](../benchmarks/RESULTS-0.2.5.md)依次完整交付 28/36、34/36、36/36。第三批的 36 个补丁均通过独立复评。按下方发布检查复核时无需密钥。
+
 ```bash
 python -m pip install -e ".[dev,build]"
 make check
@@ -92,6 +94,27 @@ done
 </details>
 
 ## 运行评测
+
+### 0.2.5 起的 Python 发布检查
+
+本地 `make release` 和标签发布工作流都执行 `python -m scripts.check_delivery`，只读报告，不会调用付费接口。运行 `make check` 仍只依赖离线测试。修改 Agent 源码、提示词或判分程序会改变实现摘要，需要为新代码重新取证。
+
+完整检查要求同一批次包含原有 12 题，Auto、Flash、Parallel 各跑一遍，每题软预算 ¥0.08，6 个并发进程。每个策略都必须有 12 份补丁在初评、复评时通过 Docker 隔离测试，且 Agent 自己报告完成。缺题、重复、未计价、缓存复用、补丁或实现摘要不一致都会阻止发布。报告中的汇总百分比不参与判定。验收只说明本次批次表现，不能保证下次采样必然相同。
+
+在已安装开发依赖和本地判分镜像的环境中，可用以下命令复现。第一步只预检。第二步会产生付费请求。复评不需要密钥。
+
+```bash
+python benchmarks/compare.py --suite real --live --variants auto flash parallel \
+  --jobs 6 --budget 0.08 --total-budget 2.88 --dry-run
+batch="python-$(date +%Y%m%d-%H%M%S)"
+python benchmarks/compare.py --suite real --live --variants auto flash parallel \
+  --jobs 6 --budget 0.08 --total-budget 2.88 --run-id "$batch"
+python benchmarks/compare.py --regrade "$batch"
+dir="$HOME/.deep-coder/benchmarks/runs/$batch"
+python -m scripts.check_delivery --report "$dir/report.json" --regrade "$dir/regrade.json"
+```
+
+确认逐题日志适合公开后，将两份报告分别保存到 `benchmarks/results/<版本号>-real.json` 和 `benchmarks/results/<版本号>-real-regrade.json`，再执行不带参数的发布检查。保留历史未通过的整批数据，不能逐题挑选不同轮次的补丁。不要提交本地批次目录。
 
 ### 选择评测方式
 

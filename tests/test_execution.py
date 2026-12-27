@@ -250,3 +250,55 @@ def test_exec_redacted_task_and_failure_counters(run, capsys):
     assert secret not in json.dumps(history())
     assert execution.main(["stats", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["total"]["failure_reasons"] == {"no_write": 1}
+
+
+def test_exec_recover_clipped_drawing_and_recheck(run):
+    from deep_coder.client import OutputTruncated
+
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 4">'
+    target = "demo.svg"
+    row = run(
+        OutputTruncated(("write_file",)),
+        call("write_file_part", file_path=target, index=1, content=svg, final=False),
+        call(
+            "write_file_part",
+            file_path=target,
+            index=2,
+            content='<path d="M0 0L1 1"/></svg>',
+            final=True,
+        ),
+        COMPLETE,
+        task="请绘制一个图标并保存为 demo.svg",
+        options=[
+            "--allow-write",
+            "--verify",
+            "python -c \"import xml.etree.ElementTree as ET; ET.parse('demo.svg')\"",
+        ],
+    )
+    assert row["verified"] and row["reported"]
+    assert row["rounds"][0]["truncations"] == row["rounds"][0]["write_attempts"] == 1
+    assert row["changes"]["files"] == [target]
+    cached = run(task=None, options=["--resume", row["checkpoint_id"]])
+    assert cached["cached"] and cached["rounds"] == row["rounds"] and cached["cost_cny"] == 0
+
+
+def test_exec_generation_without_write_grant_stops_after_plan(run):
+    from tests.test_generation import generate
+
+    row = run(generate(), task="请绘制自包含的 SVG 肖像", code=6)
+    assert row["usage"]["flash_requests"] == 1 and row["failure_code"] == "denied"
+    assert row["changes"]["files"] == []
+
+
+def test_explicit_metadata_query_needs_no_model_or_worker_shell(run):
+    Path("report.csv").write_bytes(b"abc\n")
+    question = "report.csv 保存在哪里？"
+    row = run(task=question, code=5)
+    assert str(Path("report.csv").resolve()) in row["message"]
+    assert row["reported"] and row["verified"] is None and row["usage"]["requests"] == 0
+    row = run(task=question, options=["--verify", 'python -c "print(1)"'])
+    assert row["verified"] and row["usage"]["requests"] == 0 and row["cost_cny"] == 0
+    cfg = Config()
+    cfg.agent.auto_approve_reads = False
+    row = run(task=question, cfg=cfg, code=6)
+    assert not row["reported"] and "字节" not in row["message"]

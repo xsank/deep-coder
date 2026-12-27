@@ -7,8 +7,11 @@ from enum import Enum
 from graphlib import TopologicalSorter
 from typing import Any, Optional
 
+from deep_coder.agent.drafts import GENERATION_FAILURES, Draft
+
 TASK_FAILURES = frozenset(
     {
+        *GENERATION_FAILURES,
         "worker_error",
         "denied",
         "tool_error",
@@ -30,6 +33,16 @@ class TaskStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     RETRYING = "retrying"
+
+
+@dataclass
+class Observation:
+    """Bounded native tool evidence, kept separately from model answers."""
+
+    tool: str
+    subject: str
+    excerpt: str
+    exit_code: int | None = None
 
 
 @dataclass
@@ -59,9 +72,22 @@ class Task:
     allowed_tools: frozenset[str] | None = None
     file_target: str = ""
     edit_paths: tuple[str, ...] = field(default=(), init=False)
+    output_path: str = field(default="", init=False)
+    output_choices: tuple[str, ...] = field(default=(), init=False)
+    choice_preview: str = field(default="", init=False, repr=False)
+    draft: Draft | None = field(default=None, init=False, repr=False)
+    truncations: int = field(default=0, init=False)
     requires_change: bool = False
     used_tools: set[str] = field(default_factory=set)
     changed_files: set[str] = field(default_factory=set)
+    purpose: str = ""
+    goal: str = field(default="", init=False)
+    assigned_paths: tuple[str, ...] = field(default=(), init=False)
+    observations: list[Observation] = field(default_factory=list, init=False)
+
+    @property
+    def stopped_generation(self) -> bool:
+        return self.failure_code in GENERATION_FAILURES or bool(self.draft and self.draft.segmented)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Task:
@@ -75,12 +101,14 @@ class Task:
                 raise ValueError(f"Invalid {key}")
         if not isinstance(data.get("context", ""), str):
             raise ValueError("Invalid task context")
+        purpose = data.get("purpose", "")
         return cls(
             id=data["id"],
             description=data["description"],
             tools_needed=data.get("tools_needed", []),
             depends_on=data.get("depends_on", []),
             context=data.get("context", ""),
+            purpose=purpose if purpose in ("query", "analyze", "verify", "edit", "action") else "",
         )
 
     @property

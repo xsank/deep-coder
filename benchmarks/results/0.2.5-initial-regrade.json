@@ -1,0 +1,2206 @@
+{
+  "run_id": "v025-core-buxcjttv",
+  "mode": "live",
+  "suite": "real",
+  "jobs": 1,
+  "verifier": "docker",
+  "regraded": true,
+  "budget_per_trial": 0.08,
+  "total_budget": 2.88,
+  "spent_cny": 0.78760656,
+  "new_cost_cny": 0.0,
+  "uncertain_cny": 0.0,
+  "pending": 0,
+  "cached": 0,
+  "config": {
+    "suite": "real",
+    "variants": [
+      "auto",
+      "flash",
+      "parallel"
+    ],
+    "repeat": 1,
+    "budget": 0.08,
+    "timeout": 240,
+    "docker": false,
+    "cases": [
+      "dag",
+      "plan_schema",
+      "retry",
+      "model_alias",
+      "registry_copy",
+      "frontmatter",
+      "memory_search",
+      "slug",
+      "undo",
+      "crlf",
+      "tree",
+      "batch"
+    ],
+    "baseline": "7c19de3482fb51579e5bac99b502487d5fd844207c1bf7c0f80bffab67002e4d",
+    "implementation": "320ba55fc7c742b2e5946aff8ca91831580b04dc3fe6ac9ef02dbf367080c1fa",
+    "live": true,
+    "verifier": "docker",
+    "image": "sha256:466c0182639be3c46be2bd95edae0a22e92ff39913aeca0fc8b6c1b22942dccb",
+    "off_peak_dates": [],
+    "models": {
+      "pro_model": "deepseek-v4-pro",
+      "flash_model": "deepseek-flash",
+      "max_tokens": 16384,
+      "temperature": 0.0,
+      "reasoning_effort": "high",
+      "context_limit": 900000
+    },
+    "regrader": "320ba55fc7c742b2e5946aff8ca91831580b04dc3fe6ac9ef02dbf367080c1fa"
+  },
+  "summary": {
+    "auto": {
+      "file_issues": {
+        "protected_target": 1
+      },
+      "tool_errors": {},
+      "repeated_tool_stops": 0,
+      "failure_reasons": {
+        "protected_target": 1,
+        "budget": 1
+      },
+      "task_failures": {
+        "budget": 1
+      },
+      "covered_tasks": 0,
+      "merged_tasks": 0,
+      "runs": 12,
+      "followup_reasons": {},
+      "no_progress_stops": 0,
+      "first_round_completed": 10,
+      "first_round_completion_rate": 0.8333333333333334,
+      "review_repairs": 2,
+      "verified": 12,
+      "unverified": 0,
+      "passed": 12,
+      "completed": 10,
+      "pass_rate": 1.0,
+      "completion_rate": 0.8333333333333334,
+      "reported": 10,
+      "passed_unreported": 2,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 1,
+      "timeouts": 0,
+      "errors": 1,
+      "statuses": {
+        "complete": 10,
+        "unverified": 1,
+        "budget": 1
+      },
+      "p50": 11.948599999999999,
+      "p95": 54.287,
+      "mean_seconds": 19.739483333333332,
+      "total_cny": 0.27129576,
+      "requests": 72,
+      "mean_cny": 0.02260798,
+      "cny_per_completed": 0.027129576,
+      "cny_per_pass": 0.02260798,
+      "pro_requests": 2,
+      "flash_requests": 70,
+      "prompt_tokens": 183773,
+      "output_tokens": 49043,
+      "cached_tokens": 124288,
+      "pro_request_rate": 0.027777777777777776,
+      "cache_hit_rate": 0.676312624814309
+    },
+    "flash": {
+      "file_issues": {
+        "protected_target": 2
+      },
+      "tool_errors": {},
+      "repeated_tool_stops": 0,
+      "failure_reasons": {
+        "no_task_change": 2,
+        "protected_target": 2,
+        "invalid_review": 1
+      },
+      "task_failures": {
+        "no_task_change": 3
+      },
+      "covered_tasks": 0,
+      "merged_tasks": 0,
+      "runs": 12,
+      "followup_reasons": {
+        "evidence": 2
+      },
+      "no_progress_stops": 0,
+      "first_round_completed": 7,
+      "first_round_completion_rate": 0.5833333333333334,
+      "review_repairs": 0,
+      "verified": 12,
+      "unverified": 0,
+      "passed": 12,
+      "completed": 7,
+      "pass_rate": 1.0,
+      "completion_rate": 0.5833333333333334,
+      "reported": 7,
+      "passed_unreported": 5,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "statuses": {
+        "unverified": 5,
+        "complete": 7
+      },
+      "p50": 13.558399999999999,
+      "p95": 40.6004,
+      "mean_seconds": 21.233666666666668,
+      "total_cny": 0.28160796,
+      "requests": 81,
+      "mean_cny": 0.023467329999999998,
+      "cny_per_completed": 0.04022970857142857,
+      "cny_per_pass": 0.023467329999999998,
+      "pro_requests": 0,
+      "flash_requests": 81,
+      "prompt_tokens": 199327,
+      "output_tokens": 53216,
+      "cached_tokens": 133248,
+      "pro_request_rate": 0.0,
+      "cache_hit_rate": 0.6684894670566456
+    },
+    "parallel": {
+      "file_issues": {},
+      "tool_errors": {},
+      "repeated_tool_stops": 0,
+      "failure_reasons": {
+        "budget": 1
+      },
+      "task_failures": {
+        "budget": 1
+      },
+      "covered_tasks": 0,
+      "merged_tasks": 0,
+      "runs": 12,
+      "followup_reasons": {},
+      "no_progress_stops": 0,
+      "first_round_completed": 11,
+      "first_round_completion_rate": 0.9166666666666666,
+      "review_repairs": 0,
+      "verified": 12,
+      "unverified": 0,
+      "passed": 12,
+      "completed": 11,
+      "pass_rate": 1.0,
+      "completion_rate": 0.9166666666666666,
+      "reported": 11,
+      "passed_unreported": 1,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 1,
+      "timeouts": 0,
+      "errors": 1,
+      "statuses": {
+        "complete": 11,
+        "budget": 1
+      },
+      "p50": 10.5898,
+      "p95": 30.2154,
+      "mean_seconds": 14.270691666666666,
+      "total_cny": 0.23470284,
+      "requests": 69,
+      "mean_cny": 0.01955857,
+      "cny_per_completed": 0.021336621818181817,
+      "cny_per_pass": 0.01955857,
+      "pro_requests": 23,
+      "flash_requests": 46,
+      "prompt_tokens": 146270,
+      "output_tokens": 25582,
+      "cached_tokens": 96128,
+      "pro_request_rate": 0.3333333333333333,
+      "cache_hit_rate": 0.6571955971832911
+    }
+  },
+  "trials": [
+    {
+      "case": "dag",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00880 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 26.9985,
+      "error": null,
+      "cost_cny": 0.02852408,
+      "requests": 5,
+      "prompt_tokens": 9782,
+      "output_tokens": 6034,
+      "cached_tokens": 5504,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "bc1ef4d2f08e16e82d46661ad90d9b7ec4e1d91ae39eccb3e32d6714d6627b40",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.368
+    },
+    {
+      "case": "dag",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00880 → Flash 执行 → Flash 复核 → 预留复核 ¥0.00880 → Flash 执行 → Flash 复核 → 预留复核 ¥0.00918 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        },
+        {
+          "write_attempts": 0,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": "no_task_change",
+          "file_issue": null,
+          "tool_errors": {}
+        },
+        {
+          "write_attempts": 0,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": "no_task_change",
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": "no_task_change",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        },
+        {
+          "round": 2,
+          "index": 1,
+          "status": "failed",
+          "failure_code": "no_task_change",
+          "coverage": null,
+          "write_attempts": 0,
+          "net_files": 0
+        },
+        {
+          "round": 3,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 0,
+          "net_files": 0
+        },
+        {
+          "round": 3,
+          "index": 2,
+          "status": "failed",
+          "failure_code": "no_task_change",
+          "coverage": null,
+          "write_attempts": 0,
+          "net_files": 0
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [
+        {
+          "round": 1,
+          "reason_code": "evidence",
+          "runtime_issue": "none",
+          "progress": "changed",
+          "task_count": 1,
+          "decision": "scheduled"
+        },
+        {
+          "round": 2,
+          "reason_code": "evidence",
+          "runtime_issue": "task_failed",
+          "progress": "unchanged",
+          "task_count": 2,
+          "decision": "scheduled"
+        }
+      ],
+      "review_repairs": 0,
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": false,
+      "seconds": 40.6004,
+      "error": null,
+      "cost_cny": 0.044787640000000004,
+      "requests": 13,
+      "prompt_tokens": 24339,
+      "output_tokens": 8060,
+      "cached_tokens": 12032,
+      "flash_requests": 13,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "e7ea625fd64ecf5e84f55870e31470c863d349416d8ccea3cbb79107160f5ef2",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3673
+    },
+    {
+      "case": "dag",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03267 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 11.1403,
+      "error": null,
+      "cost_cny": 0.01898654,
+      "requests": 5,
+      "prompt_tokens": 8463,
+      "output_tokens": 1579,
+      "cached_tokens": 4352,
+      "flash_requests": 3,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "1651e3bdcfe52a4edc8683399527480451561c609e6b348e178bc0e98f9165ed",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3672
+    },
+    {
+      "case": "plan_schema",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00880 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": "protected_target",
+          "file_issue": "protected_target",
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": "protected_target",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": false,
+      "seconds": 37.643,
+      "error": null,
+      "cost_cny": 0.040014240000000006,
+      "requests": 5,
+      "prompt_tokens": 9624,
+      "output_tokens": 8507,
+      "cached_tokens": 3712,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "b5dd8331e1abf36af9c715c1bb5b4da887e279d8f5fcef52a3cf5fed4dcb8c0e",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3677
+    },
+    {
+      "case": "plan_schema",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03269 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 10.0393,
+      "error": null,
+      "cost_cny": 0.01758942,
+      "requests": 5,
+      "prompt_tokens": 7935,
+      "output_tokens": 1557,
+      "cached_tokens": 4096,
+      "flash_requests": 3,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "2bad4c58698fbd4b5ab8e2a76c079534417d135810452fa2e8b1e81e7d83e340",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3734
+    },
+    {
+      "case": "plan_schema",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00880 → Flash 执行 → Flash 复核 → 验收格式无效，Flash 更正 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {},
+          "review_issue": "invalid_schema"
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 1,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 10.5178,
+      "error": null,
+      "cost_cny": 0.013709919999999999,
+      "requests": 6,
+      "prompt_tokens": 9172,
+      "output_tokens": 2138,
+      "cached_tokens": 4096,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "34509443152a23c750577df17b0c286ae8581ce5b61e850dfb2892fd20a9727e",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.5182
+    },
+    {
+      "case": "retry",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03263 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 8.3063,
+      "error": null,
+      "cost_cny": 0.012849499999999998,
+      "requests": 5,
+      "prompt_tokens": 6541,
+      "output_tokens": 672,
+      "cached_tokens": 3200,
+      "flash_requests": 3,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "978eaa4f7a165770a248c81b6f70fb5b501132fb3046f93ba17c4a90e05e9aa3",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.5677
+    },
+    {
+      "case": "retry",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00879 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 7.715,
+      "error": null,
+      "cost_cny": 0.00819792,
+      "requests": 5,
+      "prompt_tokens": 7292,
+      "output_tokens": 1230,
+      "cached_tokens": 4096,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "978eaa4f7a165770a248c81b6f70fb5b501132fb3046f93ba17c4a90e05e9aa3",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 3.7724
+    },
+    {
+      "case": "retry",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00879 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 8.2101,
+      "error": null,
+      "cost_cny": 0.009886039999999999,
+      "requests": 5,
+      "prompt_tokens": 7735,
+      "output_tokens": 1604,
+      "cached_tokens": 4352,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "978eaa4f7a165770a248c81b6f70fb5b501132fb3046f93ba17c4a90e05e9aa3",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.6175
+    },
+    {
+      "case": "model_alias",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核 → 验收格式无效，Flash 更正 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {},
+          "review_issue": "invalid_schema"
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 1,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py"
+      ],
+      "reported": true,
+      "seconds": 11.7478,
+      "error": null,
+      "cost_cny": 0.014823919999999999,
+      "requests": 6,
+      "prompt_tokens": 8794,
+      "output_tokens": 2511,
+      "cached_tokens": 4096,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "5a6f976027f304a385ce8e2af68cb2838d68a513249b8b27e3f3d4da1f24ced7",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 1.3686
+    },
+    {
+      "case": "model_alias",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py"
+      ],
+      "reported": true,
+      "seconds": 9.0119,
+      "error": null,
+      "cost_cny": 0.0101118,
+      "requests": 5,
+      "prompt_tokens": 6995,
+      "output_tokens": 1720,
+      "cached_tokens": 3840,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "0eb697f670ac7ac65f801b2b13972b62cf08928cdd24fb4cc42e8a60978ce7fc",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.6174
+    },
+    {
+      "case": "model_alias",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03260 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py"
+      ],
+      "reported": true,
+      "seconds": 9.6439,
+      "error": null,
+      "cost_cny": 0.0128011,
+      "requests": 5,
+      "prompt_tokens": 6419,
+      "output_tokens": 957,
+      "cached_tokens": 3584,
+      "flash_requests": 3,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "5a6f976027f304a385ce8e2af68cb2838d68a513249b8b27e3f3d4da1f24ced7",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.7676
+    },
+    {
+      "case": "registry_copy",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py"
+      ],
+      "reported": true,
+      "seconds": 9.1813,
+      "error": null,
+      "cost_cny": 0.0101688,
+      "requests": 5,
+      "prompt_tokens": 7088,
+      "output_tokens": 1711,
+      "cached_tokens": 3840,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "2aaa7b73237e3b78db6ae6d55fcb6935b9fe19bc5935716ac3c03b229026a110",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 1.2188
+    },
+    {
+      "case": "registry_copy",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03258 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py"
+      ],
+      "reported": true,
+      "seconds": 9.134,
+      "error": null,
+      "cost_cny": 0.01148012,
+      "requests": 6,
+      "prompt_tokens": 8742,
+      "output_tokens": 883,
+      "cached_tokens": 5760,
+      "flash_requests": 4,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "83fc1c74f44a717d9296626483c9b2f9e60243d74209e1f0f6bd97795fe07798",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 1.2187
+    },
+    {
+      "case": "registry_copy",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py"
+      ],
+      "reported": true,
+      "seconds": 8.6496,
+      "error": null,
+      "cost_cny": 0.00995548,
+      "requests": 5,
+      "prompt_tokens": 7639,
+      "output_tokens": 1614,
+      "cached_tokens": 4224,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "2aaa7b73237e3b78db6ae6d55fcb6935b9fe19bc5935716ac3c03b229026a110",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.4182
+    },
+    {
+      "case": "frontmatter",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03259 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": true,
+      "seconds": 24.2241,
+      "error": null,
+      "cost_cny": 0.02755492,
+      "requests": 7,
+      "prompt_tokens": 20781,
+      "output_tokens": 3777,
+      "cached_tokens": 16000,
+      "flash_requests": 5,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "ce842d4dc747bcab27f54cb269c7bb4fba90f5cb78d72b600e8c7db2ca39ada4",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3682
+    },
+    {
+      "case": "frontmatter",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": true,
+      "seconds": 34.2043,
+      "error": null,
+      "cost_cny": 0.035584239999999996,
+      "requests": 6,
+      "prompt_tokens": 22250,
+      "output_tokens": 7379,
+      "cached_tokens": 16512,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "2899e616ea455e418a1edd7427a62addbafd116ae3e3ca181a21bb52d69affd7",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.4182
+    },
+    {
+      "case": "frontmatter",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": "invalid_review",
+          "file_issue": null,
+          "tool_errors": {},
+          "review_issue": "invalid_json"
+        }
+      ],
+      "failure_code": "invalid_review",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": false,
+      "seconds": 15.4193,
+      "error": null,
+      "cost_cny": 0.01672076,
+      "requests": 6,
+      "prompt_tokens": 13643,
+      "output_tokens": 2996,
+      "cached_tokens": 9088,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "59720016e1d101a4914c2759bb53111792028c1a403ec7c53bec460baefd6662",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3684
+    },
+    {
+      "case": "memory_search",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00877 → 计划需要加强复核 → 预留复核 ¥0.03257 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": true,
+      "seconds": 7.3728,
+      "error": null,
+      "cost_cny": 0.012065659999999999,
+      "requests": 5,
+      "prompt_tokens": 9099,
+      "output_tokens": 853,
+      "cached_tokens": 4608,
+      "flash_requests": 4,
+      "pro_requests": 1,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "d1acb2c3b6c4266fc6026ea77ef3bb5a1eaf123685f3c6ef3d4f42ee6546ca9d",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3679
+    },
+    {
+      "case": "memory_search",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00877 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": true,
+      "seconds": 6.5257,
+      "error": null,
+      "cost_cny": 0.007652239999999999,
+      "requests": 5,
+      "prompt_tokens": 6778,
+      "output_tokens": 1128,
+      "cached_tokens": 3712,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "83bddb1c17dcbef4c9e863f4afa3ea656a4af1a60857ebde8c2503d38bebb934",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3682
+    },
+    {
+      "case": "memory_search",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03257 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": true,
+      "seconds": 7.5129,
+      "error": null,
+      "cost_cny": 0.01006348,
+      "requests": 5,
+      "prompt_tokens": 5770,
+      "output_tokens": 633,
+      "cached_tokens": 3328,
+      "flash_requests": 3,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "d1acb2c3b6c4266fc6026ea77ef3bb5a1eaf123685f3c6ef3d4f42ee6546ca9d",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3686
+    },
+    {
+      "case": "slug",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": true,
+      "seconds": 9.3401,
+      "error": null,
+      "cost_cny": 0.00982336,
+      "requests": 5,
+      "prompt_tokens": 7176,
+      "output_tokens": 1634,
+      "cached_tokens": 3968,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "b37c1589bc9dd9d0739ea8bdb19d97d5981466e0f9617ed4bd7831c90919c305",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3686
+    },
+    {
+      "case": "slug",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03260 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": true,
+      "seconds": 7.4424,
+      "error": null,
+      "cost_cny": 0.01032526,
+      "requests": 4,
+      "prompt_tokens": 4031,
+      "output_tokens": 710,
+      "cached_tokens": 1792,
+      "flash_requests": 2,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "9df7d9216425f77bae264f429249b2cf643c38c5f797c5993d74cebefedb35bd",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3682
+    },
+    {
+      "case": "slug",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00878 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": "protected_target",
+          "file_issue": "protected_target",
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": "protected_target",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [
+        "memory.py"
+      ],
+      "reported": false,
+      "seconds": 10.5085,
+      "error": null,
+      "cost_cny": 0.01051092,
+      "requests": 5,
+      "prompt_tokens": 7173,
+      "output_tokens": 1838,
+      "cached_tokens": 4096,
+      "flash_requests": 5,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "b37c1589bc9dd9d0739ea8bdb19d97d5981466e0f9617ed4bd7831c90919c305",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3692
+    },
+    {
+      "case": "undo",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03266 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "base.py"
+      ],
+      "reported": true,
+      "seconds": 21.5675,
+      "error": null,
+      "cost_cny": 0.029990359999999997,
+      "requests": 7,
+      "prompt_tokens": 24955,
+      "output_tokens": 3836,
+      "cached_tokens": 19072,
+      "flash_requests": 5,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "2056fde31224c27e0497a8326981f1a087f2a051d1d43005de011efee8388bc4",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3683
+    },
+    {
+      "case": "undo",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00879 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 3,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 3,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "base.py"
+      ],
+      "reported": true,
+      "seconds": 27.0906,
+      "error": null,
+      "cost_cny": 0.03045724,
+      "requests": 8,
+      "prompt_tokens": 32459,
+      "output_tokens": 5897,
+      "cached_tokens": 26112,
+      "flash_requests": 8,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "42423a58f4f40743a872a2781865faa892e1e1ec5520762d879b3e0bffe03eab",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3679
+    },
+    {
+      "case": "undo",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00879 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "base.py"
+      ],
+      "reported": true,
+      "seconds": 35.3911,
+      "error": null,
+      "cost_cny": 0.03842068,
+      "requests": 6,
+      "prompt_tokens": 22521,
+      "output_tokens": 7989,
+      "cached_tokens": 16384,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "8306912e707020c5411ddd57972bb4c3c5253939d314f0d5a113e7820c4cf8a0",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3679
+    },
+    {
+      "case": "crlf",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00879 → 计划需要加强复核 → 预留复核 ¥0.03263 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 7,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 7,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "base.py"
+      ],
+      "reported": true,
+      "seconds": 25.6325,
+      "error": null,
+      "cost_cny": 0.03820706,
+      "requests": 9,
+      "prompt_tokens": 43086,
+      "output_tokens": 5165,
+      "cached_tokens": 35328,
+      "flash_requests": 8,
+      "pro_requests": 1,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "6f469f0ecd205b321081646fdea9a74b623a85bc5875c2ed94112fc8e1a07344",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3681
+    },
+    {
+      "case": "crlf",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00879 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 3,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": "protected_target",
+          "file_issue": "protected_target",
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": "protected_target",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 3,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [
+        "base.py"
+      ],
+      "reported": false,
+      "seconds": 32.3891,
+      "error": null,
+      "cost_cny": 0.038824319999999996,
+      "requests": 9,
+      "prompt_tokens": 46196,
+      "output_tokens": 7471,
+      "cached_tokens": 38016,
+      "flash_requests": 9,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "4bf5800f28c5a703d0c231b37a2f9928b4eee54e0c4a55fabe92e78488805c9a",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.4186
+    },
+    {
+      "case": "crlf",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03263 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "base.py"
+      ],
+      "reported": true,
+      "seconds": 19.724,
+      "error": null,
+      "cost_cny": 0.03147726,
+      "requests": 7,
+      "prompt_tokens": 21331,
+      "output_tokens": 3317,
+      "cached_tokens": 14592,
+      "flash_requests": 5,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "5ccee7e5285573287d621fca3efd9f6887c435b5b79916d8862c0ef1fc83d8cd",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.4179
+    },
+    {
+      "case": "tree",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00879 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "context.py"
+      ],
+      "reported": true,
+      "seconds": 11.6975,
+      "error": null,
+      "cost_cny": 0.01210348,
+      "requests": 6,
+      "prompt_tokens": 11235,
+      "output_tokens": 2036,
+      "cached_tokens": 7424,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "db62fbef4b54fc0cc14ebf4b0a71dc1fa684fa572bb9eb2963fc420dd310b087",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.5179
+    },
+    {
+      "case": "tree",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03263 → Flash 执行 → Pro 复核",
+      "rounds": [
+        {
+          "write_attempts": 3,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 3,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "context.py"
+      ],
+      "reported": true,
+      "seconds": 12.2982,
+      "error": null,
+      "cost_cny": 0.01700112,
+      "requests": 6,
+      "prompt_tokens": 12482,
+      "output_tokens": 1624,
+      "cached_tokens": 8960,
+      "flash_requests": 4,
+      "pro_requests": 2,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "84341468ccf7945f41098e061fc277a822952192ec5281eb4cb19ebc319fd49d",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.4679
+    },
+    {
+      "case": "tree",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00879 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": "",
+          "failure_code": null,
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "context.py"
+      ],
+      "reported": true,
+      "seconds": 12.1494,
+      "error": null,
+      "cost_cny": 0.01339828,
+      "requests": 6,
+      "prompt_tokens": 12429,
+      "output_tokens": 2218,
+      "cached_tokens": 8064,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "dadb3ff9b260c37b2512476ce1e5c3135a389e5776c408fd14053508eff5a451",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.4678
+    },
+    {
+      "case": "batch",
+      "variant": "parallel",
+      "route": "fixed · 固定对照 · Pro 规划 → 预留复核 ¥0.03268 → 预留复核 ¥0.03441 → Flash 执行 → 预算不足，暂停任务",
+      "rounds": [],
+      "failure_code": "budget",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 2
+        },
+        {
+          "round": 1,
+          "index": 2,
+          "status": "failed",
+          "failure_code": "budget",
+          "coverage": null,
+          "write_attempts": 0,
+          "net_files": 0
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "budget",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py",
+        "memory.py"
+      ],
+      "reported": false,
+      "seconds": 30.2154,
+      "error": "budget",
+      "cost_cny": 0.034583760000000005,
+      "requests": 7,
+      "prompt_tokens": 18820,
+      "output_tokens": 6037,
+      "cached_tokens": 11392,
+      "flash_requests": 6,
+      "pro_requests": 1,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "7d4ef3f34529e5852c0d79461659c579c403e3a04daf20e26fa81037536af41e",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3689
+    },
+    {
+      "case": "batch",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00880 → 预留复核 ¥0.00918 → Flash 执行 → 预算不足，暂停任务",
+      "rounds": [],
+      "failure_code": "budget",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 2
+        },
+        {
+          "round": 1,
+          "index": 2,
+          "status": "failed",
+          "failure_code": "budget",
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "budget",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py",
+        "memory.py"
+      ],
+      "reported": false,
+      "seconds": 54.287,
+      "error": "budget",
+      "cost_cny": 0.05586104,
+      "requests": 6,
+      "prompt_tokens": 14598,
+      "output_tokens": 12166,
+      "cached_tokens": 7552,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "039aa5602d480574a49f2bd304a66006d9ec2894cf77c95f0bc8aa65bb92bbb8",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3683
+    },
+    {
+      "case": "batch",
+      "variant": "flash",
+      "route": "fixed · 固定对照 · Flash 规划 → 预留复核 ¥0.00880 → 预留复核 ¥0.00918 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 2,
+          "edit_gap": "",
+          "failure_code": "no_task_change",
+          "file_issue": null,
+          "tool_errors": {}
+        }
+      ],
+      "failure_code": "no_task_change",
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 2
+        },
+        {
+          "round": 1,
+          "index": 2,
+          "status": "failed",
+          "failure_code": "no_task_change",
+          "coverage": null,
+          "write_attempts": 0,
+          "net_files": 0
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [
+        "models.py",
+        "memory.py"
+      ],
+      "reported": false,
+      "seconds": 39.3945,
+      "error": null,
+      "cost_cny": 0.04309460000000001,
+      "requests": 11,
+      "prompt_tokens": 35997,
+      "output_tokens": 8360,
+      "cached_tokens": 26880,
+      "flash_requests": 11,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "b28f071305825919b9e5887365585dc418521d5450b7c07c33362111ecbbd8f5",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.368
+    }
+  ]
+}

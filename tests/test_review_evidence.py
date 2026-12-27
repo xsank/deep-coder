@@ -114,7 +114,8 @@ async def test_same_path_new_edit_supersedes_old_patch():
 
 @pytest.mark.parametrize("actions", [[READ], [write()], [write("tmp"), write()]])
 async def test_repeated_rejection_stops_before_escalation_or_approval(actions):
-    o = agent(PLAN, write(), "done", more(), *actions, "ok", more())
+    followup = more("read_file" if actions == [READ] else "edit_file")
+    o = agent(PLAN, write(), "done", followup, *actions, "ok", more())
     await o.process(REQUEST)
     assert o.last_status == "unverified" and "无新增进展" in o.conversation[-1]["content"]
     assert o._on_plan_approval.await_count == 2 and len(reviews(o)) == 2
@@ -126,6 +127,14 @@ async def test_repeated_rejection_stops_before_escalation_or_approval(actions):
     assert metrics([row])["no_progress_stops"] is None
     data = metrics([dict(row, followups=o.last_followups)])
     assert data["followup_reasons"] == {"evidence": 2} and data["no_progress_stops"] == 1
+
+
+async def test_read_only_followup_rejects_rewrite_before_dispatch():
+    o = agent(PLAN, write(), "done", more(), write("unexpected"))
+    await o.process(REQUEST)
+    assert o.last_denied and o.last_status == "unverified"
+    assert o.last_task_outcomes[-1]["write_attempts"] == 0
+    assert Path("sample.py").read_text() == FIXED
 
 
 async def test_new_action_after_inspection_still_needs_approval():

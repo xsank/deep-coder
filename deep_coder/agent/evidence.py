@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import difflib
 import re
 from bisect import bisect_right
@@ -78,7 +79,52 @@ def compact_patch(patch: str, limit: int) -> str:
     return _NOTICE + "\n".join(result)
 
 
-def review_changes(root: Path, files: tuple[FileSnapshot, ...], request: str = "") -> str:
+def state_context(source: str, patch: str) -> str:
+    """Show how other methods use fields touched by a Python patch, without running it."""
+    if len(source) > 128_000:
+        return ""
+    fields = {
+        name
+        for line in patch.splitlines()
+        if line.startswith(("+", "-"))
+        for name in re.findall(r"\bself\.([A-Za-z_]\w*)\b(?!\s*\()", line)
+    }
+    if not fields:
+        return ""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    lines = source.splitlines()
+    context = []
+    for cls in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
+        methods = {}
+        for method in cls.body:
+            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(method):
+                if (
+                    isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id == "self"
+                    and node.attr in fields
+                ):
+                    methods.setdefault(method.name, set()).add(node.lineno)
+        if len(methods) < 2:
+            continue
+        for name, numbers in methods.items():
+            uses = [f"{number} {lines[number - 1].strip()}" for number in sorted(numbers)[:6]]
+            context.append(f"{cls.name}.{name} · " + " | ".join(uses))
+    if not context:
+        return ""
+    return "\n共享字段在修改后的引用（节选，检查状态能否释放并再次使用）\n" + clipped(
+        "\n".join(context), 1100
+    )
+
+
+def review_changes(
+    root: Path, files: tuple[FileSnapshot, ...], request: str = "", *, include_state: bool = False
+) -> str:
     """Allocate unused space from small files to larger edits, once per request."""
     if not files:
         return ""
@@ -98,13 +144,23 @@ def review_changes(root: Path, files: tuple[FileSnapshot, ...], request: str = "
         elif snap.expected is None:
             state = "删除"
         header = f"[{state}] {clipped(name, 120)}\n"
-        pending.append((header, _patch(snap)))
-    space = limit - sum(len(p) + 1 for p in parts) - sum(len(h) + 1 for h, _ in pending)
+        pending.append((header, _patch(snap), snap))
+    space = limit - sum(len(p) + 1 for p in parts) - sum(len(h) + 1 for h, _, _ in pending)
     pending.sort(key=lambda item: len(item[1]), reverse=True)
     while pending:
         share = space // len(pending)
-        header, patch = pending.pop()
+        header, patch, snap = pending.pop()
         text = compact_patch(patch, share)
+        if (
+            include_state
+            and snap.file_path.endswith(".py")
+            and snap.original_content
+            and snap.expected
+            and share - len(text) >= 320
+        ):
+            # A context excerpt must never displace the actual change.
+            extra = state_context(snap.expected, patch)
+            text += clipped(extra, share - len(text))
         parts.append(header + text)
         space -= len(text)
     return "\n".join(parts)

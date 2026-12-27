@@ -18,7 +18,9 @@ deep-coder exec --resume 0123456789ab --allow-write --verify "python -m unittest
 - `--budget` 为单次执行的人民币软上限，有全局预算时取较小值。`--timeout` 默认为 300 秒。已获批计划会保存检查点。恢复已完成记录时 `cached=true`，默认只显示历史结果。若显式传入 `--verify`，将重新执行该命令并返回本次检查结果。两种情况都不调用模型。无法确认副作用的任务需手工核对。
 - `--output json` 将单个 JSON 对象写入标准输出。`reported` 表示 Agent 报告完成，`verified` 表示独立命令的结果，未检查时为 `null`。仅模型复核时返回 5。`changes` 只覆盖原生文件工具。`checkpoint_id` 在生成计划前可能为空。
 - `failure_code` 记录本次失败类别。`task_outcomes` 给出每轮子任务状态和前序证据复用方式，`merged_tasks` 统计审批前合并的重复编辑。`stats --format json` 可按 `failure_reasons` 汇总带分类的记录。
+- `approval_pending` 表示等待重新确认写入，`denied` 表示未获授权。`invalid_review` 表示复核缺少有效结论，此时请结合 `changes` 和 `checkpoint_id` 核对已有改动。轮次中的 `review_issue` 和 `repair_issue` 分别记录首次复核和格式纠正的异常，取值为 `empty_response`、`invalid_json` 或 `invalid_schema`，不含原始响应。
 - `rounds` 提供每轮执行与文件校验的错误码、工具失败分类计数和净变化文件数。可用 `rounds[0].file_issue` 查看首轮问题，即使后续补做出现了不同的错误。
+- 0.2.5 生成任务遇到截断时，已结算的执行轮次会提供 `truncations` 次数。`output_truncated` 表示输出超长，`incomplete_draft` 表示分段未完成，`path_mismatch` 表示目标路径不符，`snapshot_conflict` 表示文件版本冲突，`invalid_artifact` 表示结构检查失败。预算暂停仍为 `budget`。用 `exec --resume <ID> --allow-write` 恢复需要写入的草稿。SVG 结构检查不会自行将 `verified` 设为真。
 - `followups` 列出各轮补做请求的原因分类、运行时问题、进展与决定。没有补做请求时返回空数组。具体取值见[任务验收](acceptance.md)。`message` 和 `changes` 可能包含任务内容和文件名，分享前请检查。
 
 | 退出码 | 含义 |

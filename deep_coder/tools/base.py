@@ -13,13 +13,14 @@ from typing import Any, Optional
 
 from deep_coder.client import DeepSeekClient, UsageStats
 from deep_coder.config import Config
-from deep_coder.tools.workspace import workspace_path
+from deep_coder.tools.workspace import file_version, workspace_path
 
 TOOL_ERROR_CODES = frozenset(
     {
         "unknown_tool",
         "invalid_arguments",
         "path_rejected",
+        "snapshot_conflict",
         "not_found",
         "wrong_file_type",
         "edit_mismatch",
@@ -306,7 +307,9 @@ class ToolRegistry:
     def to_openai_tools(self) -> list[dict[str, Any]]:
         return [tool.to_openai_schema() for tool in self.visible_tools()]
 
-    async def dispatch(self, name: str, arguments: str) -> ToolResult:
+    async def dispatch(
+        self, name: str, arguments: str, *, expected: tuple[Path, str] | None = None
+    ) -> ToolResult:
         tool = self._tools.get(name)
         if not tool:
             return ToolResult.error(f"Tool not found: {name}", "unknown_tool")
@@ -322,6 +325,14 @@ class ToolRegistry:
             if tool.is_read_only:
                 return await self._execute(tool, kwargs)
             async with self._mutation_lock:
+                if expected is not None:
+                    path, version = expected
+                    if (
+                        name not in {"write_file", "edit_file", "multi_edit_file", "insert_text"}
+                        or workspace_path(self.root, kwargs["file_path"]) != path
+                        or file_version(path) != version
+                    ):
+                        return ToolResult.error("生成期间目标文件已改变。", "snapshot_conflict")
                 return await self._execute(tool, kwargs)
         except json.JSONDecodeError as e:
             return ToolResult.error(f"Invalid JSON arguments: {e}", "invalid_arguments")

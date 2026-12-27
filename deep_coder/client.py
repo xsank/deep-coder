@@ -14,7 +14,7 @@ from typing import Any, AsyncIterator, Iterator, Optional
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
-from deep_coder.config import Config
+from deep_coder.config import DEFAULT_BASE_URL, Config
 from deep_coder.models import ModelRole
 
 _DSML_TAG_RE = re.compile(r"</?[｜|]*DSML[｜|]*[^>]*>")
@@ -61,6 +61,14 @@ def cache_hits(usage: Any) -> int:
 
 class BudgetExceeded(RuntimeError):
     """A local budget decision, never a reason to retry with a larger model."""
+
+
+class OutputTruncated(RuntimeError):
+    """The response is unusable. Never expose any partial arguments to a retry."""
+
+    def __init__(self, tool_names: tuple[str, ...] = ()):
+        self.tool_names = tool_names
+        super().__init__("模型输出达到长度限制，未执行不完整的工具调用或验收报告。")
 
 
 @dataclass
@@ -315,6 +323,7 @@ class DeepSeekClient:
         temperature: Optional[float],
         max_tokens: Optional[int],
         json_output: bool = False,
+        direct_output: bool = False,
     ) -> AsyncIterator[tuple[Any, bool]]:
         if not self.config.has_api_key:
             self.usage.check_budget()
@@ -333,6 +342,8 @@ class DeepSeekClient:
             kwargs["stream_options"] = {"include_usage": True}
         if json_output:
             kwargs["response_format"] = {"type": "json_object"}
+        if direct_output and self.config.model.base_url.rstrip("/") == DEFAULT_BASE_URL:
+            kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
@@ -354,9 +365,10 @@ class DeepSeekClient:
         max_tokens: Optional[int] = None,
         *,
         json_output: bool = False,
+        direct_output: bool = False,
     ) -> AsyncIterator[ChatCompletionChunk]:
         async with self._request(
-            messages, model_role, tools, True, temperature, max_tokens, json_output
+            messages, model_role, tools, True, temperature, max_tokens, json_output, direct_output
         ) as (response, capped):
             clipped = False
             async for chunk in response:
@@ -442,6 +454,7 @@ class DeepSeekClient:
         on_reasoning: Optional[Any] = None,
         *,
         json_output: bool = False,
+        direct_output: bool = False,
     ) -> dict[str, Any]:
         """Stream a response and collect the full result, calling on_token for each text delta."""
         content_parts: list[str] = []
@@ -454,6 +467,8 @@ class DeepSeekClient:
         truncated = finished = False
         try:
             options = {"json_output": True} if json_output else {}
+            if direct_output:
+                options["direct_output"] = True
             chunks = self.chat_stream(messages, model_role, tools, **options)
             async with aclosing(chunks) as stream:
                 async for chunk in stream:
@@ -515,7 +530,7 @@ class DeepSeekClient:
                 )
 
         if truncated:
-            raise RuntimeError("模型输出达到长度限制，未执行不完整的工具调用或验收报告。")
+            raise OutputTruncated(tuple(v["function"]["name"] for v in tool_calls_map.values()))
         raw_content = "".join(content_parts) if content_parts else None
         result: dict[str, Any] = {
             "role": "assistant",

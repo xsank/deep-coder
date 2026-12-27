@@ -11,10 +11,13 @@ from pathlib import Path
 from typing import Any, Callable, Coroutine, Optional
 
 from deep_coder.agent.acceptance import FILE_TOOLS, acknowledges_dependency
-from deep_coder.agent.prompt_context import compact_edit_call, context_allowance, edit_read
+from deep_coder.agent.artifacts import svg_evidence
+from deep_coder.agent.drafts import PART, PART_TOOL, Draft, DraftError
+from deep_coder.agent.generation import check_verifier_path
+from deep_coder.agent.prompt_context import clipped, compact_edit_call, context_allowance, edit_read
 from deep_coder.agent.read_evidence import ReadEvidence
-from deep_coder.agent.task import Task
-from deep_coder.client import DeepSeekClient, strip_dsml
+from deep_coder.agent.task import Observation, Task
+from deep_coder.client import DeepSeekClient, OutputTruncated, strip_dsml
 from deep_coder.config import Config
 from deep_coder.display import print_file_diff, summarize_tool_args, summarize_tool_result
 from deep_coder.models import ModelRole
@@ -24,7 +27,7 @@ from deep_coder.tools.base import TOOL_ERROR_CODES, DeepSeekTool, Tool, ToolRegi
 from deep_coder.tools.workspace import workspace_path
 
 OnWorkerStatus = Optional[Callable[[str, str, str], Coroutine[Any, Any, None]]]
-OnApprove = Optional[Callable[[str, str], Coroutine[Any, Any, bool]]]
+OnApprove = Optional[Callable[[str, str], Coroutine[Any, Any, bool | None]]]
 OnToolAction = Optional[Callable[[str, str, str, str, str], Coroutine[Any, Any, None]]]
 
 
@@ -96,6 +99,31 @@ class Worker:
             and self._should_auto_approve(reader)
         )
 
+    async def _lookup(self, task: Task, approve: OnApprove) -> str:
+        tool = self.tool_registry.get("glob_files")
+        if not tool or tool not in self.tool_registry.visible_tools() or not tool.is_read_only:
+            task.denied = True
+            task.mark_failed("本次未启用工作区文件查询")
+            return task.error
+        params = json.dumps({"pattern": task.file_target, "file_info": True}, ensure_ascii=False)
+        if not self._should_auto_approve(tool) or not self.config.agent.auto_approve_reads:
+            task.denied = True
+            if not approve or await approve(tool.name, params) is not True:
+                task.mark_failed("未授权查询文件信息")
+                return task.error
+            task.denied = False
+        result = await self.tool_registry.dispatch(tool.name, params)
+        if not result.success:
+            task.mark_failed(result.content, "tool_error")
+            return task.error
+        task.used_tools.add(tool.name)
+        task.evidence.append(f"glob_files {task.file_target}: success=True")
+        task.observations.append(
+            Observation(tool.name, task.file_target[:256], result.content[:800])
+        )
+        task.mark_completed(result.content)
+        return result.content
+
     async def execute(
         self,
         task: Task,
@@ -116,6 +144,11 @@ class Worker:
             await on_status(task, "running")
         if on_worker_status:
             await on_worker_status(task.id, "running", "starting")
+        if task.goal == "lookup":
+            outcome = await self._lookup(task, on_approve)
+            if on_worker_status:
+                await on_worker_status(task.id, task.status.value, task.error or "done")
+            return outcome
 
         prompt_kwargs: dict[str, Any] = {}
         if cached_coder_md is not None:
@@ -129,15 +162,22 @@ class Worker:
             conversation_summary=conversation_summary,
             **prompt_kwargs,
         )
-        if task.allowed_tools is not None:
+        if task.allowed_tools is not None and task.goal != "analyze":
             system_prompt += (
                 "\n仅可使用已提供的工具。必须取得真实工具结果，不能假定任务已完成。"
                 "最终直接回答用户，说明具体依据及未验证的部分。"
             )
+        if task.output_choices and not task.requires_change:
+            system_prompt += f"\n前序任务实际生成了 {task.output_path}，请仅校验该文件。"
         if task.edit_paths:
             system_prompt += (
                 "\n本任务须在同一轮内同步更新定义和各直接导入方。"
                 "仅可精确编辑以下文件：" + "、".join(task.edit_paths) + "。"
+            )
+        if task.assigned_paths:
+            system_prompt += (
+                "\n其他文件由其他节点负责。仅修改分配给本节点的文件，完成后立即报告。"
+                "本节点的写入范围为 " + "、".join(task.assigned_paths)
             )
         if task.resumed:
             system_prompt += (
@@ -154,6 +194,8 @@ class Worker:
                 "\n本任务要求实际修改。定位后立即用获准的文件工具保存差异，"
                 "不要只分析或汇报计划。无需改动或无法修改时说明原因，不得伪造变更。"
             )
+        if task.goal in ("analyze", "query", "verify"):
+            system_prompt += "\n此节点无需文件改动，按实际工具证据回答。禁止写入。"
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": task.description},
@@ -161,6 +203,52 @@ class Worker:
         tools = self.tool_registry.to_openai_tools()
         if task.allowed_tools is not None:
             tools = [t for t in tools if t["function"]["name"] in task.allowed_tools]
+        can_write = any(t["function"]["name"] == "write_file" for t in tools)
+        root = self.tool_registry.root
+        if (
+            task.output_path
+            and task.requires_change
+            and not any(t["function"]["name"] in FILE_TOOLS for t in tools)
+        ):
+            task.denied = True
+            task.mark_failed("生成文件需要本次操作授权。")
+            return task.error
+        if task.draft and (not can_write or task.output_path != task.draft.path):
+            task.denied = True
+            task.mark_failed("恢复草稿需要原目标和本次写入授权。")
+            return task.error
+        candidates: dict[str, Draft] = {}
+        needs_read = False
+        if task.output_path and can_write and not task.mutated:
+            task.draft = task.draft or Draft.start(root, task.output_path)
+            task.draft.check(root, task.output_path)
+            if task.output_choices and not task.draft.parts and task.draft.ready is None:
+                candidates = {
+                    name: task.draft if name == task.draft.path else Draft.start(root, name)
+                    for name in task.output_choices
+                }
+                needs_read = candidates[task.output_choices[0]].version != "absent"
+                if needs_read and not any(t["function"]["name"] == "read_file" for t in tools):
+                    task.denied = True
+                    task.mark_failed("条件写入前需要读取原文件，请检查读取权限。")
+                    return task.error
+            messages[0]["content"] += task.draft.prompt(tuple(candidates))
+            if needs_read:
+                messages[0]["content"] += f"\n先用 read_file 检查 {task.output_choices[0]}。"
+            elif candidates:
+                messages[0]["content"] += f"\n{task.output_choices[0]} 不存在，不必试读。"
+            tools.append(PART_TOOL)
+        # Keep the same API mode for the entire tool-call history, including
+        # turns after a successful write has cleared the in-memory draft.
+        direct_output = bool(
+            task.draft
+            and task.draft.path.lower().endswith(".svg")
+            and model_role == ModelRole.FLASH
+            and self.config.agent.routing_mode == "auto"
+        )
+        prefix = task.description
+        duplicate_parts = 0
+        consecutive_clips = 0
 
         task_brief = task.description.replace("\n", " ")[:50]
         if len(task.description) > 50:
@@ -171,6 +259,7 @@ class Worker:
             self.tool_registry.root, "\n".join((requirements, task.description, task.context))
         )
         reads: dict[str, tuple[int, bytes]] = {}
+        unchanged_reads = 0
         failed_batches = 0
         last_errors: set[tuple[str, str, str]] = set()
         last_reads: dict[str, bytes] = {}
@@ -183,11 +272,98 @@ class Worker:
                     detail = f"analyzing (round {iteration + 1})"
                 await on_worker_status(task.id, "running", detail)
 
-            response = await self.client.collect_stream(
-                messages=messages,
-                model_role=model_role,
-                tools=tools if tools else None,
-            )
+            draft = task.draft
+            assembled = bool(draft and draft.ready is not None)
+            if draft and draft.segmented:
+                messages[1] = {"role": "user", "content": prefix + draft.continuation()}
+            available = [PART_TOOL] if draft and draft.segmented else tools
+            if needs_read:
+                available = [t for t in tools if t["function"]["name"] == "read_file"]
+            try:
+                response = (
+                    draft.approval_call()
+                    if draft and assembled
+                    else await self.client.collect_stream(
+                        messages=messages,
+                        model_role=model_role,
+                        tools=available or None,
+                        direct_output=direct_output,
+                    )
+                )
+            except OutputTruncated as exc:
+                task.truncations += 1
+                consecutive_clips += 1
+                if (
+                    not draft
+                    or task.mutated
+                    or task.remote_requested
+                    or task.tool_errors
+                    or consecutive_clips >= 2
+                    or (exc.tool_names and exc.tool_names not in (("write_file",), (PART,)))
+                ):
+                    raise
+                draft.segmented = True
+                if self.checkpoint:
+                    self.checkpoint()
+                if on_worker_status:
+                    await on_worker_status(task.id, "running", "输出达到长度上限，切换到短分段")
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "上一次输出达到长度限制，已丢弃不完整调用。仅使用 write_file_part，"
+                            f"从第 {len(draft.parts) + 1} 段开始，每段控制在 600 字符以内。"
+                            "复用已有读取结果，不要重复探查。"
+                        ),
+                    }
+                )
+                continue
+
+            calls = response.get("tool_calls") or []
+            if candidates and any(c["function"]["name"] in {PART, "write_file"} for c in calls):
+                if needs_read or len(calls) != 1:
+                    raise DraftError(
+                        "请先单独读取原文件，再向一个已批准的候选文件写入。", "path_mismatch"
+                    )
+                try:
+                    name = json.loads(calls[0]["function"]["arguments"])["file_path"]
+                    path = workspace_path(root, name).relative_to(root).as_posix()
+                    selected = candidates[path]
+                except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
+                    raise DraftError("写入必须使用计划中的候选路径。", "path_mismatch") from exc
+                selected.check(root, name)
+                selected.segmented = task.draft.segmented
+                task.output_path = path
+                task.draft = draft = selected
+                candidates.clear()
+                messages[0]["content"] += f"\n已选定输出 {path}，不得再切换文件。"
+            if (draft and draft.segmented) or any(t["function"]["name"] == PART for t in calls):
+                if not draft or len(calls) != 1 or calls[0]["function"]["name"] != PART:
+                    raise DraftError("分段尚未完成，每轮仅允许一个完整的分段调用。")
+                tc = calls[0]
+                prior_count = len(draft.parts)
+                full, notice = draft.stage(root, tc["function"]["arguments"])
+                if full is None:
+                    duplicate_parts = duplicate_parts + 1 if prior_count == len(draft.parts) else 0
+                    if duplicate_parts >= 2:
+                        raise DraftError("连续收到相同分段，已停止重复生成。")
+                    consecutive_clips = 0
+                    if self.checkpoint:
+                        self.checkpoint()
+                    if on_worker_status:
+                        await on_worker_status(task.id, "running", notice)
+                    # Only the current bounded draft window goes into the next
+                    # request. Keep preceding read results and their tool IDs.
+                    continue
+                # Only a complete document becomes an ordinary approved write. No
+                # draft tool is registered, so it cannot be dispatched on its own.
+                assembled = True
+                response = {
+                    **response,
+                    "tool_calls": [
+                        {**tc, "function": {"name": "write_file", "arguments": draft.write(full)}}
+                    ],
+                }
 
             if response.get("tool_calls"):
                 # Project successful edit arguments into subsequent requests only.
@@ -226,26 +402,72 @@ class Worker:
                         )
 
                     tool_obj = self.tool_registry.get(tool_name)
+                    if task.output_path and tool_name in self.tool_registry.hidden_tools:
+                        task.denied = True
+                        task.mark_failed("生成文件需要本次操作授权。")
+                        return task.error
                     if task.allowed_tools is not None and tool_name not in task.allowed_tools:
                         task.denied = True
                         task.mark_failed(f"当前计划未授权 {tool_name}")
                         return task.error
-                    if task.file_target or (task.edit_paths and tool_name in FILE_TOOLS):
+                    if task.output_path and tool_name == "read_file" and not task.requires_change:
+                        try:
+                            name = json.loads(fn["arguments"])["file_path"]
+                            valid = workspace_path(root, name) == root / task.output_path
+                        except (ValueError, KeyError, TypeError, OSError, RuntimeError):
+                            valid = False
+                        if not valid:
+                            raise DraftError("校验必须读取本次已批准的目标文件。", "path_mismatch")
+                    if task.file_target or (
+                        (task.edit_paths or task.assigned_paths or task.output_path)
+                        and tool_name in FILE_TOOLS
+                    ):
                         root = self.tool_registry.root
                         try:
                             args = json.loads(fn["arguments"])
                             target = workspace_path(root, args["file_path"])
-                            if task.edit_paths:
-                                in_scope = any(target == root / path for path in task.edit_paths)
+                            if task.output_path:
+                                in_scope = target == root / task.output_path
+                            elif task.edit_paths or task.assigned_paths:
+                                in_scope = any(
+                                    target == root / path
+                                    for path in (task.edit_paths or task.assigned_paths)
+                                )
                             else:
                                 in_scope = target == workspace_path(root, task.file_target)
                         except (ValueError, KeyError, TypeError, OSError, RuntimeError):
                             in_scope = False
                         if not in_scope:
+                            if task.output_path:
+                                raise DraftError("操作目标偏离已批准的生成路径。", "path_mismatch")
                             task.denied = True
                             task.mark_failed("操作目标超出了已批准的文件范围")
                             return task.error
-                    if tool_obj and not self.tool_registry.enabled(tool_name):
+                    expected = None
+                    if task.output_path and tool_name in FILE_TOOLS:
+                        if not task.draft and task.output_path.lower().endswith(".svg"):
+                            raise DraftError("该图形已写入，请先复核现有改动。")
+                        if task.draft:
+                            task.draft.check(root, args["file_path"])
+                            expected = root / task.draft.path, task.draft.version
+                    if task.draft and tool_name == "write_file":
+                        if (
+                            len(response["tool_calls"]) != 1
+                            and sum(
+                                c["function"]["name"] in FILE_TOOLS for c in response["tool_calls"]
+                            )
+                            > 1
+                        ):
+                            raise DraftError("同一目标只允许一次完整写入。")
+                        if set(args) != {"file_path", "content"}:
+                            raise DraftError("完整写入不能附加分段参数，请改用 write_file_part。")
+                        if not isinstance(args.get("content"), str):
+                            raise DraftError("输出必须是完整文本。")
+                        if task.output_path.lower().endswith(".svg"):
+                            svg_evidence(
+                                args.get("content") or "", requirements + "\n" + task.description
+                            )
+                    if tool_obj and tool_obj not in self.tool_registry.visible_tools():
                         task.denied = True
                         task.mark_failed(f"配置已禁用 {tool_name}")
                         return task.error
@@ -262,22 +484,60 @@ class Worker:
                             task.denied = True
                             task.mark_failed("命令被本机规则拒绝或参数无效")
                             return task.error
+                        if task.output_path:
+                            check_verifier_path(
+                                root, task, params["command"], params.get("cwd", ".")
+                            )
                         if rule != "default":
                             auto = rule == "allow" and self.config.approval_policy in (
                                 "auto",
                                 "on-request",
                             )
-                    if tool_obj and (not auto or (task.resumed and tool_obj.requires_approval)):
+                    pending_write = draft is not None and draft.ready is not None
+                    if tool_obj and (
+                        not auto or (task.resumed and tool_obj.requires_approval) or pending_write
+                    ):
                         # A timeout during approval must not trigger a second request.
-                        task.denied = True
+                        can_defer = bool(
+                            tool_name == "write_file"
+                            and task.draft
+                            and on_approve
+                            and not task.mutated
+                            and not task.remote_requested
+                            and not task.tool_errors
+                            and len(response["tool_calls"]) == 1
+                        )
+                        if can_defer:
+                            task.draft = task.draft.pending(args["content"])
+                            if self.checkpoint:
+                                self.checkpoint()
+                        task.denied = not can_defer
                         try:
                             details = approval_details(self.config, tool_name, fn["arguments"])
                             approved = on_approve and await on_approve(tool_name, details)
                         except asyncio.CancelledError:
-                            task.mark_failed("操作审批已取消或超时")
+                            if can_defer:
+                                task.mark_failed("写入审批已中断或超时。", "approval_pending")
+                            else:
+                                task.mark_failed("操作审批已取消或超时")
                             raise
-                        if not approved:
-                            task.mark_failed(f"操作被拒绝 {tool_name}")
+                        except Exception:
+                            if not can_defer:
+                                raise
+                            task.mark_failed("写入审批不可用。", "approval_pending")
+                            return task.error
+                        if can_defer and approved is None:
+                            task.mark_failed("写入审批暂缓。", "approval_pending")
+                            return task.error
+                        if approved is not True:
+                            task.denied = True
+                            if can_defer:
+                                task.draft = None
+                            if tool_name == "write_file":
+                                target = task.output_path or "文件"
+                                task.mark_failed(f"未授权写入 {target}，已取消该操作")
+                            else:
+                                task.mark_failed(f"操作被拒绝 {tool_name}")
                             if on_tool_action:
                                 await on_tool_action(
                                     task.id, tool_name, args_summary, "failed", "denied"
@@ -299,8 +559,20 @@ class Worker:
                     result = await self.tool_registry.dispatch(
                         tool_name,
                         fn["arguments"],
+                        **({"expected": expected} if expected else {}),
                     )
                     task.pending_effect = ""
+                    if result.error_code == "snapshot_conflict":
+                        raise DraftError("写入前目标文件已改变，已停止覆盖。", "snapshot_conflict")
+                    if result.success and task.draft and tool_name in FILE_TOOLS:
+                        task.draft = None
+                        tools = [t for t in tools if t["function"]["name"] != PART]
+                    elif (
+                        task.draft
+                        and (task.draft.segmented or task.draft.ready is not None)
+                        and not result.success
+                    ):
+                        raise DraftError("完整文件写入失败，未提交草稿。")
                     error_key = tool_name
                     try:
                         args = json.loads(fn["arguments"])
@@ -318,6 +590,17 @@ class Worker:
                         # calls must not indefinitely postpone the stop.
                         if tool_obj and tool_obj.is_read_only:
                             digest = hashlib.sha256(result.content.encode()).digest()
+                            if task.draft and tool_name == "read_file":
+                                unchanged_reads = (
+                                    unchanged_reads + 1
+                                    if last_reads.get(error_key) == digest
+                                    else 0
+                                )
+                                if unchanged_reads >= 2:
+                                    task.mark_failed(
+                                        "已重复读取相同内容，停止无进展的生成。", "incomplete_draft"
+                                    )
+                                    return task.error
                             progress |= last_reads.get(error_key) != digest
                             last_reads[error_key] = digest
                         else:
@@ -338,10 +621,42 @@ class Worker:
                         params = json.dumps(args, sort_keys=True) if args else fn["arguments"]
                         errors.add((tool_name, params, label))
                     if tool_name == "read_file" and isinstance(args, dict):
+                        if (
+                            needs_read
+                            and result.success
+                            and workspace_path(root, args["file_path"])
+                            == root / task.output_choices[0]
+                        ):
+                            candidates[task.output_choices[0]].check(root, args["file_path"])
+                            task.choice_preview = clipped(result.content, 480)
+                            needs_read = False
                         locations.observe(
                             error_key, args.get("file_path"), None if result.success else label
                         )
                     code = (result.metadata or {}).get("exit_code")
+                    if tool_name in (
+                        "exec_shell",
+                        "glob_files",
+                        "list_files",
+                        "grep_files",
+                        "read_file",
+                    ) and (
+                        tool_name == "exec_shell" or (not task.requires_change and result.success)
+                    ):
+                        sample = result.content
+                        subject = args_summary
+                        if tool_name != "exec_shell" and isinstance(args, dict):
+                            subject = args.get("file_path", args.get("path", "."))
+                        key = self.config.model.api_key
+                        if key:
+                            sample = sample.replace(key, "[REDACTED]")
+                            subject = subject.replace(key, "[REDACTED]")
+                        task.observations.append(
+                            Observation(tool_name, subject[:256], sample[:800], code)
+                        )
+                        del task.observations[:-12]
+                        if self.checkpoint:
+                            self.checkpoint()
                     task.evidence.append(
                         f"{tool_name} {args_summary}: success={result.success} exit={code}"
                     )
@@ -386,7 +701,26 @@ class Worker:
                             st,
                             brief,
                         )
+                    if result.success and (
+                        assembled or (task.output_choices and tool_name == "write_file")
+                    ):
+                        # An assembled write is the last action of this bounded
+                        # generation. The reviewer still sees the verified net diff.
+                        if task.tool_errors:
+                            task.mark_failed("仍有未解决的工具失败。", "tool_error")
+                            return task.error
+                        if not task.changed_files:
+                            task.mark_failed("写入后没有净变化。", "no_task_change")
+                            return task.error
+                        task.mark_completed(f"完整内容已写入 {task.output_path}，待独立复核。")
+                        if on_status:
+                            await on_status(task, "completed")
+                        if on_worker_status:
+                            await on_worker_status(task.id, "completed", "done")
+                        return task.result
                     content = result.content
+                    if task.draft and unchanged_reads and tool_name == "read_file":
+                        content += "\n内容未变化，请复用结果并立即写入或开始分段。"
                     if tool_name == "read_file" and result.success and task.requires_change:
                         if (
                             len(content) > 640
@@ -443,7 +777,11 @@ class Worker:
                         "tool_error" if task.tool_errors else "empty_response",
                     )
                     return task.error
-                if task.allowed_tools is not None and not task.used_tools:
+                if (
+                    task.allowed_tools is not None
+                    and not task.used_tools
+                    and (task.goal != "analyze" or task.tools_needed)
+                ):
                     task.mark_failed("缺少工具执行证据", "no_tool_result")
                     return task.error
                 if task.requires_change and not task.changed_files:

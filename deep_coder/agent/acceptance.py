@@ -7,6 +7,9 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from deep_coder.agent.artifacts import output_evidence
+from deep_coder.agent.drafts import DraftError
+from deep_coder.agent.intent import operations
 from deep_coder.agent.routing import _FILES, requested_rename
 from deep_coder.agent.task import Plan, Task, TaskStatus
 from deep_coder.repo_map import RepositoryContext
@@ -53,23 +56,11 @@ def claims_edit(text: str) -> bool:
 
 
 def edit_requested(text: str) -> bool:
+    text = operations(text)
     for clause in re.split(r"[\n，,。；;]|然后|并且|并(?=修|改|更|实|保)|\band then\b", text):
         if _EDIT.search(clause) and not (_EXPLAIN.search(clause) or _ADVICE.search(clause)):
             return True
     return False
-
-
-def scope_plan(plan: Plan) -> bool:
-    needed = (
-        edit_requested(plan.description) if not any(t.allowed_tools for t in plan.tasks) else False
-    )
-    for task in plan.tasks:
-        if task.allowed_tools is None:
-            task.requires_change = bool(FILE_TOOLS.intersection(task.tools_needed)) or (
-                edit_requested(task.description)
-            )
-        needed |= task.requires_change
-    return needed
 
 
 @dataclass(frozen=True)
@@ -82,6 +73,7 @@ class ChangeCheck:
     files: tuple[FileSnapshot, ...] = field(default=(), repr=False)
     issue: str = ""
     import_evidence: str = ""
+    artifact_evidence: str = ""
 
     def correction(self, request: str) -> str:
         edits, _, protected = _file_scope(request)
@@ -97,8 +89,8 @@ class ChangeCheck:
 
 
 _TARGET_VERB = re.compile(
-    r"(?:修改|改动|编辑|更新|修复|新建|创建|删除|移除|更改|替换|"
-    r"change|edit|modify|update|fix|create|delete)"
+    r"(?:修改|改动|编辑|更新|修复|新建|创建|生成|重写|写入|保存为|删除|移除|更改|替换|"
+    r"change|edit|modify|update|fix|create|generate|rewrite|delete)"
     r"\s*(?:(?:以下|文件|both|files?)\s*)?(?:[:：]\s*)?[\x60'\"]?$",
     re.I,
 )
@@ -113,6 +105,12 @@ _REFERENCE = re.compile(
     r"\s*(?:[:：]\s*)?[\x60'\"]?$",
     re.I,
 )
+_SOURCE = re.compile(
+    r"(?:参考|根据|基于|读取|依据|根据文件|参考文件|为|给|"
+    r"\b(?:from|using|for|read|reference))\s*[\x60'\"]?$",
+    re.I,
+)
+_DERIVE = re.compile(r"生成|创建|绘制|\b(?:create|generate|draw)\b", re.I)
 _PRESERVE = re.compile(
     r"[\x60'\"]?\s*(?:(?P<paren>[(（])\s*)?(?:(?P<group>均|都|全部|both\b|all\b)\s*)?"
     r"(?:(?:保持|维持)?(?:不变|原样|原状|现状)|原样保留|仅供参考|仅作(?:为)?参考|只读|"
@@ -124,7 +122,34 @@ _PRESERVE = re.compile(
 )
 
 
-def _file_scope(description: str) -> tuple[set[Path], bool, set[Path]]:
+def conditional_outputs(text: str) -> tuple[Path, ...]:
+    """Only an explicit overwrite-or-save-as choice, never a list of references."""
+    matches = list(_FILES.finditer(text))
+    paths = list(dict.fromkeys(Path(m[0]) for m in matches))
+    if len(paths) != 2 or paths[0].suffix.lower() != paths[1].suffix.lower():
+        return ()
+    right = next(m for m in matches if Path(m[0]) == paths[1])
+    between = text[matches[0].end() : right.start()][-260:]
+    if not re.search(
+        r"(?:若|如果|如确认|则|就|\bif\b).{0,72}?(?:覆盖|重写|\boverwrite\b)"
+        r".{0,40}?(?:否则|若|如果|不然|\belse\b|\botherwise\b)"
+        r".{0,40}?(?:另存为|改写为|改为|写入|保存为|新建|创建|write|save(?: as)?|create)"
+        r"\s*[:：]?\s*[\x60'\"]?$",
+        between,
+        re.I | re.S,
+    ) or re.search(
+        r"(?:不|勿|禁止|别|不要|不得|无需|不能|不可)\s*(?:直接)?(?:覆盖|重写)|"
+        r"(?:never|not|don't) overwrite",
+        between,
+        re.I,
+    ):
+        return ()
+    return tuple(paths)
+
+
+def _file_scope(
+    description: str, *, infer_source: bool = True
+) -> tuple[set[Path], bool, set[Path]]:
     """Separate edit lists from whole-file constraints, including postfix qualifiers."""
     all_paths, explicit, protected = set(), set(), set()
     group: list[Path] = []
@@ -145,7 +170,15 @@ def _file_scope(description: str) -> tuple[set[Path], bool, set[Path]]:
             in_list = not excluded
         elif not joined:
             in_list = False
-            excluded = bool(_REFERENCE.search(prefix))
+            excluded = bool(
+                _REFERENCE.search(prefix)
+                or (
+                    infer_source
+                    and _SOURCE.search(prefix)
+                    and _DERIVE.search(description, end)
+                    and not conditional_outputs(description)
+                )
+            )
         group.append(path)
         if excluded:
             protected.add(path)
@@ -162,6 +195,9 @@ def _file_scope(description: str) -> tuple[set[Path], bool, set[Path]]:
             all_paths.add(path)
             if in_list:
                 explicit.add(path)
+    # A verb immediately before the fallback does not make it mandatory.
+    if not protected and len(all_paths) == 2 and conditional_outputs(description):
+        return all_paths, False, protected
     return explicit or all_paths, bool(explicit), protected
 
 
@@ -373,7 +409,23 @@ def validate_changes(
         modified = {root / name for name in paths}
         tasks = [t for p in (*previous, plan) for t in p.tasks if t.requires_change]
         for task in [None, *tasks]:
-            targets, explicit_list, protected = _file_scope(task.description if task else request)
+            # "Read foo.py, fix the function that creates X" is an edit. Only
+            # infer references from creation verbs for actual generation nodes.
+            # Explicit read-only clauses and user constraints always apply.
+            targets, explicit_list, protected = _file_scope(
+                task.description if task else request,
+                infer_source=task is None or bool(task.output_path),
+            )
+            if task and task.output_choices:
+                selected = {root / p for p in task.output_choices} & modified
+                if selected != {root / task.output_path}:
+                    return ChangeCheck(
+                        paths,
+                        "条件生成任务必须且只能修改选定文件。",
+                        files=files,
+                        issue="wrong_target",
+                    )
+                targets, explicit_list = {Path(task.output_path)}, True
             # User constraints apply to the whole request. A worker's read-only
             # reference may be another worker's independently approved edit.
             if protected:
@@ -410,6 +462,16 @@ def validate_changes(
                 paths, "前序修改证据失效，请核对当前文件。", files=files, issue="stale_dependency"
             )
     result = ChangeCheck(paths, files=files)
+    try:
+        proof = output_evidence(
+            plan,
+            previous,
+            {Path(s.file_path).relative_to(root).as_posix(): s.expected for s in files},
+            request,
+        )
+    except DraftError as exc:
+        return replace(result, error=str(exc), issue=exc.code)
+    result = replace(result, artifact_evidence=proof)
     if repo and files:
         conflict, evidence = repo.check_imports(files)
         scoped = next((t.edit_paths for t in plan.tasks if t.edit_paths), ())
@@ -468,6 +530,11 @@ def new_action(current: Plan, proposed: Plan, available: set[str] | None = None)
 # Reviewer labels describe a claimed gap only. They cannot change the decision,
 # grant tools, or override independent validation.
 REVIEW_CODES = ("missing_change", "incorrect_change", "evidence", "tests", "other")
+REVIEW_ISSUES = {
+    "empty_response": "复核模型返回了空内容。",
+    "invalid_json": "复核结果无法解析为单个 JSON 对象。",
+    "invalid_schema": "复核结果缺少有效报告或补做计划。",
+}
 
 
 @dataclass

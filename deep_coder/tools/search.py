@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from deep_coder.tools.base import Tool, ToolResult
-from deep_coder.tools.workspace import visible
+from deep_coder.tools.workspace import visible, workspace_path
 
 BINARY_EXTENSIONS = {
     ".png",
@@ -167,6 +169,54 @@ class GrepFilesTool(Tool):
         return ToolResult.ok(result, files_searched=files_searched, match_count=len(matches))
 
 
+def _file_info(root: Path, name: str) -> ToolResult:
+    """Look up a literal path or basename without reading file contents or following links."""
+    try:
+        path = workspace_path(root, name)
+        relative = path.relative_to(root)
+        if ".." in Path(name).parts or root / name != path or not relative.parts:
+            raise ValueError
+    except (OSError, RuntimeError, ValueError):
+        return ToolResult.error("路径不在可查询范围内。", "path_rejected")
+    candidates = []
+    partial = False
+
+    def inaccessible(_: OSError) -> None:
+        nonlocal partial
+        partial = True
+
+    if Path(name).name != name:
+        candidates.append(path)
+    else:
+        for count, (directory, dirs, files) in enumerate(os.walk(root, onerror=inaccessible)):
+            if count >= 10000 or len(candidates) >= 50:
+                partial = True
+                break
+            folder = Path(directory)
+            dirs[:] = sorted(d for d in dirs if visible(root, folder / d))
+            if name in files:
+                candidates.append(folder / name)
+    lines = []
+    for candidate in candidates:
+        try:
+            if not visible(root, candidate) or not candidate.is_file():
+                if candidate.is_symlink() or candidate.exists():
+                    partial = True
+                continue
+            stat = candidate.stat()
+            stamp = datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="seconds")
+            lines.append(f"{candidate} · {stat.st_size} 字节 · 修改时间 {stamp}")
+        except (OSError, ValueError, OverflowError):
+            partial = True
+    if not lines and partial:
+        return ToolResult.error("搜索范围受限，无法确认目标文件是否存在。")
+    if not lines:
+        return ToolResult.ok(f"在工作区可见范围内未找到 {name}。", total=0)
+    if partial:
+        lines.append("搜索范围受限，仅列出已确认的匹配。")
+    return ToolResult.ok("\n".join(lines), total=len(candidates), partial=partial)
+
+
 class GlobFilesTool(Tool):
     @property
     def name(self) -> str:
@@ -206,9 +256,12 @@ class GlobFilesTool(Tool):
         pattern: str,
         path: str = ".",
         max_results: int = 200,
+        file_info: bool = False,
         **_: Any,
     ) -> ToolResult:
         base = Path(path).expanduser().resolve()
+        if file_info:
+            return await asyncio.to_thread(_file_info, base, pattern)
         if not base.exists():
             return ToolResult.error(f"Path not found: {base}")
 

@@ -8,6 +8,7 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 python scripts/check_version.py "$version"
+python -m scripts.check_delivery
 if [[ -n "$(git status --porcelain)" || "$(git branch --show-current)" != main ]]; then
   echo "Release from a clean main branch." >&2
   exit 1

@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from deep_coder.agent.intent import operations
 from deep_coder.agent.task import Plan, Task
 from deep_coder.config import Config, RoutingMode, parse_mode
 from deep_coder.models import ModelRole
@@ -30,8 +31,13 @@ _COMPLEX = re.compile(
     re.I,
 )
 _FILES = re.compile(
-    r"(?<![\w./-])(?:\.?/)?(?:[\w.-]+/)*[\w-][\w.-]*\.(?:pyi?|[jt]sx?|mjs|cjs|vue|svelte|"
-    r"java|kt|go|rs|rb|php|swift|cs|c|cc|cpp|hpp|h|sh|sql|json|toml|ini|ya?ml|css|html|md|txt)"
+    r"(?:(?:(?<=['\x60\"（(])|(?<=[\s，,：:])"
+    r"(?!(?:保存为|另存为|保存到|读取|查看|生成|新建|创建|写入|修改|编辑|重写|绘制|参考|根据|更新))"
+    r"|(?<=保存为)|(?<=另存为)|(?<=保存到)|(?<=生成)(?!一个|一份|新的)|(?<=创建)(?!一个|一份|新的)|(?<=写入))"
+    r"(?:\.?/)?(?:[\w.\u3400-\u9fff-]+/)*"
+    r"[\w\u3400-\u9fff-][\w.\u3400-\u9fff-]*|"
+    r"(?<![\w./-])(?:\.?/)?(?:[\w.-]+/)*[\w-][\w.-]*)\.(?:pyi?|[jt]sx?|mjs|cjs|vue|svelte|"
+    r"java|kt|go|rs|rb|php|swift|cs|c|cc|cpp|hpp|h|sh|sql|json|toml|ini|ya?ml|css|html?|md|txt|svg|xml|csv)"
     r"(?![a-z0-9_/-])",
     re.I | re.ASCII,
 )
@@ -49,8 +55,9 @@ _EDIT = re.compile(
 )
 _WRITE = re.compile(
     r"修改|编辑|写入|写一个|改一下|改下|改动|改进|修正|完善|调整|优化|扩展|迁移|构建|编译|测试|"
-    r"修复|新增|添加|替换|增加|更改|生成|更新|创建|实现|运行|执行|"
-    r"\b(?:fix|write|edit|add|create|modify|implement|update|replace|run|test(?![./])|change|build)\b",
+    r"修复|新增|添加|替换|增加|更改|生成|更新|创建|实现|运行|执行|绘制|画一|画个|画\s*svg|"
+    r"\b(?:fix|write|edit|add|create|modify|generate|draw|implement|update|replace|run|"
+    r"test(?![./])|change|build)\b",
     re.I,
 )
 _READ = re.compile(
@@ -129,7 +136,7 @@ class Route:
     executor: ModelRole
     reviewer: ModelRole
     reason: str
-    shortcut: Literal["read", "edit", "rename", "ocr", "search", ""] = ""
+    shortcut: Literal["read", "edit", "rename", "ocr", "search", "lookup", ""] = ""
     target: str = ""
     edit_paths: tuple[str, ...] = ()
 
@@ -145,6 +152,7 @@ class Route:
 
     def apply_scope(self, task: Task) -> None:
         task.allowed_tools = {
+            "lookup": frozenset({"glob_files"}),
             "read": frozenset({"read_file"}) if self.target else _LOCAL_READ,
             "edit": _LOCAL_EDIT,
             "rename": _LOCAL_EDIT,
@@ -161,7 +169,7 @@ class Route:
 
 
 def requires_pro(text: str) -> bool:
-    return len(text) > 1200 or bool(_RISK.search(text) or _COMPLEX.search(text))
+    return len(text) > 1200 or bool(_RISK.search(operations(text)) or _COMPLEX.search(text))
 
 
 def needs_pro_review(plan: Plan) -> bool:
@@ -169,9 +177,9 @@ def needs_pro_review(plan: Plan) -> bool:
     # risk checks on the original request, tools, commands and changed paths.
     return (
         len(plan.tasks) + plan.merged_tasks >= 5
-        or _RISK.search(_OLD_EXPORT.sub("", plan.description)) is not None
+        or _RISK.search(_OLD_EXPORT.sub("", operations(plan.description))) is not None
         or any(
-            _RISK.search(_OLD_EXPORT.sub("", t.description))
+            _RISK.search(_OLD_EXPORT.sub("", operations(t.description)))
             or _SENSITIVE_TOOLS.intersection(t.used_tools)
             or _SENSITIVE_TOOLS.intersection(t.tools_needed)
             or any(e.startswith("exec_shell ") and _RISK.search(e) for e in t.evidence)

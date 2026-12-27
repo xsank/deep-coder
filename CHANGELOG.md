@@ -1,5 +1,23 @@
 # 更新日志
 
+## 0.2.5
+
+2026-12-27
+
+- 按查询、分析、检查和修改分别验收。问“文件保存在哪儿了”时，符合条件的请求可直接在本地查找并返回路径、大小和修改时间，无需调用模型或 Shell。只读任务不再要求修改文件。
+- 长源码、文档和 SVG 可分段暂存，合并后一次审批写入。输出被截断时丢弃不完整调用，预算允许时改用短分段。启用检查点后可用 `/restore <ID>` 继续。
+- 修复“先读原稿，再决定覆盖或另存”被提前锁定到备用文件的问题。后续写入、恢复和校验沿用实际选择的路径。终端审批显示新建或覆盖、文件名、大小和预览，明确拒绝后不会自动重放。
+- Auto 可在本地规划目标明确的单文件 SVG 绘图。保存前后检查 XML、根节点和命名空间，按需检查 `viewBox`、脚本和外部引用，报告元素数和字节数。画面效果仍需预览确认。
+- 复核保留工具结果摘要和命令退出码，限制只读补做与多节点编辑的写入范围。已有修改但复核格式异常时可单独重试复核，仍失败则列出已保存的文件与恢复方式。
+- 调整小额预算下的规划与复核费用预留。发布前逐题检查三种模型策略的真实交付和隔离复评记录。
+- VS Code 插件内置的 WebSocket 客户端 `ws` 升级到 8.23.4。
+
+[12 道 Python 题付费验收](https://github.com/xsank/deep-coder/blob/v0.2.5/benchmarks/RESULTS-0.2.5.md)的第三批中，Auto、Flash 和 Parallel 各完整交付 12/12，34 次首轮交付，36 份补丁全部通过隔离复评。本批费用估算 ¥0.7249。结果仅覆盖这组题，报告保留前两批的失败记录。
+
+升级前请关闭旧服务。可下载对应系统的[独立程序](https://github.com/xsank/deep-coder/releases/tag/v0.2.5)或安装 [CLI wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.5/deep_coder_cli-0.2.5-py3-none-any.whl)。请同步升级 [VS Code 插件](https://github.com/xsank/deep-coder/releases/download/v0.2.5/deep-coder-0.2.5.vsix)，安装后重载窗口。
+
+[安装说明](https://github.com/xsank/deep-coder/blob/v0.2.5/doc/installation.md) · [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.5/SHA256SUMS) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.2.4...v0.2.5)
+
 ## 0.2.4
 
 2026-12-27

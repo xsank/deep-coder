@@ -13,9 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from deep_coder.agent.acceptance import FollowUp
+from deep_coder.agent.acceptance import REVIEW_ISSUES, FollowUp, conditional_outputs
+from deep_coder.agent.drafts import Draft
 from deep_coder.agent.routing import Route
-from deep_coder.agent.task import TASK_FAILURES, Plan, TaskStatus
+from deep_coder.agent.task import TASK_FAILURES, Observation, Plan, TaskStatus
 from deep_coder.models import ModelRole
 from deep_coder.tools.base import TOOL_ERROR_CODES, FileSnapshot
 from deep_coder.tools.workspace import workspace_path
@@ -71,6 +72,19 @@ class Run:
                     f"任务 {task.id} 涉及操作拒绝或未确认的副作用，不自动重放。"
                     "请核对文件，必要时使用 /rollback 后重新发起。"
                 )
+            # Early 0.2.5 builds pinned an empty draft to the fallback before
+            # a conditional write was attempted. Re-evaluate only that empty state.
+            if (
+                task.failure_code == "path_mismatch"
+                and not task.mutated
+                and conditional_outputs(task.description)
+                and task.draft
+                and not task.draft.parts
+                and task.draft.ready is None
+                and not task.draft.segmented
+                and not task.write_attempts
+            ):
+                task.draft = None
             task.status = TaskStatus.PENDING
             task.result = task.error = None
             task.failure_code = task.coverage = None
@@ -79,6 +93,7 @@ class Run:
             task.resumed = True
             if not task.mutated:
                 task.used_tools.clear()
+                task.observations.clear()
 
     def describe(self) -> str:
         done = sum(t.status == TaskStatus.COMPLETED for t in self.plan.tasks)
@@ -89,6 +104,7 @@ class Run:
 
 
 _FILE_ISSUES = {
+    "invalid_artifact",
     "no_write",
     "no_net_change",
     "wrong_target",
@@ -98,7 +114,9 @@ _FILE_ISSUES = {
     "stale_dependency",
     "inconsistent_files",
 }
-_ROUND_FAILURES = TASK_FAILURES | _FILE_ISSUES | {"task_failed", "check_failed", "file_check"}
+_ROUND_FAILURES = (
+    TASK_FAILURES | _FILE_ISSUES | {"task_failed", "check_failed", "file_check", "invalid_review"}
+)
 
 
 def _error_counts(counts: dict[str, int]) -> dict[str, int]:
@@ -117,10 +135,19 @@ def _plan(raw: dict[str, Any]) -> Plan:
     # These fields are exported by exec on restore. Do not copy arbitrary
     # strings, extra keys or private tool errors into public diagnostics.
     diag = raw.get("diagnostics", {})
-    counters = {"write_attempts", "unresolved_tool_errors", "net_files", "recovered_reads"}
+    counters = {
+        "write_attempts",
+        "unresolved_tool_errors",
+        "net_files",
+        "recovered_reads",
+        "truncations",
+    }
     if (
         not isinstance(diag, dict)
-        or diag.keys() - counters - {"file_issue", "failure_code", "tool_errors", "edit_gap"}
+        or diag.keys()
+        - counters
+        - {"file_issue", "failure_code", "tool_errors", "edit_gap", "review_issue", "repair_issue"}
+        or any(diag[k] not in REVIEW_ISSUES for k in ("review_issue", "repair_issue") if k in diag)
         or any(type(diag[k]) is not int or diag[k] < 0 for k in counters & diag.keys())
         or diag.get("file_issue") not in _FILE_ISSUES | {None}
         or diag.get("failure_code") not in _ROUND_FAILURES | {None}
@@ -139,6 +166,32 @@ def _plan(raw: dict[str, Any]) -> Plan:
     if plan.check_passed is not None and not isinstance(plan.check_passed, bool):
         raise ValueError("无效检查状态")
     for t, saved in zip(plan.tasks, raw["tasks"]):
+        observations = saved.get("observations", [])
+        if not isinstance(observations, list) or len(observations) > 12:
+            raise ValueError("无效工具证据")
+        for record in observations:
+            obs = Observation(**record)
+            if (
+                any(
+                    not isinstance(x, str) or len(x) > 800
+                    for x in (obs.tool, obs.subject, obs.excerpt)
+                )
+                or obs.exit_code is not None
+                and type(obs.exit_code) is not int
+            ):
+                raise ValueError("无效工具证据")
+            t.observations.append(obs)
+        t.goal = saved.get("goal", "")
+        if not isinstance(t.goal, str) or len(t.goal) > 32:
+            raise ValueError("无效任务目标")
+        t.truncations = saved.get("truncations", 0)
+        if type(t.truncations) is not int or t.truncations < 0:
+            raise ValueError("无效的输出截断次数")
+        if saved.get("draft") is not None:
+            t.draft = Draft.load(saved["draft"])
+        t.choice_preview = saved.get("choice_preview", "")
+        if not isinstance(t.choice_preview, str) or len(t.choice_preview) > 480:
+            raise ValueError("无效的条件写入预览")
         t.tool_error_counts = _error_counts(saved.get("tool_error_counts", {}))
         t.recovered_reads = saved.get("recovered_reads", 0)
         if type(t.recovered_reads) is not int or t.recovered_reads < 0:

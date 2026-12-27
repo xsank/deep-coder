@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+import unicodedata
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, get_args
@@ -42,6 +43,7 @@ from deep_coder.skills.base import SkillContext
 from deep_coder.tool_commands import REMOTE_COMMANDS, run_remote_command
 from deep_coder.tools.base import create_default_registry
 from deep_coder.tools.shell import subprocess_env
+from deep_coder.tools.workspace import workspace_path
 
 SESSIONS_DIR = GLOBAL_CONFIG_DIR / "sessions"
 
@@ -388,19 +390,68 @@ async def _confirm(prompt: str) -> str:
         return ""
 
 
-async def _ask_approval(tool_name: str, arguments: str) -> bool:
+def _approval_text(text: str) -> str:
+    # Keep model-provided content on one escaped line, including terminal controls.
+    quoted = json.dumps(text, ensure_ascii=False)
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in quoted)
+
+
+async def _ask_write_approval(name: str, content: str) -> bool | None:
+    try:
+        path = workspace_path(Path.cwd().resolve(), name)
+        action = "覆盖已有文件" if path.exists() else "新建文件"
+        size = len(content.encode("utf-8"))
+    except (OSError, RuntimeError, ValueError):
+        print_warning("无法核对写入目标，已取消。")
+        return False
+    label = _approval_text(name)
+    preview = content if len(content) <= 500 else content[:320] + " … 已省略 … " + content[-140:]
+    console.print(f"写入预览 · {_approval_text(preview)}", markup=False, highlight=False)
+    while True:
+        console.print(f"{action} {label} · {size:,} 字节", markup=False, highlight=False)
+        answer = (
+            unicodedata.normalize(
+                "NFKC", await _confirm("写入此文件 Allow? [y]允许 [v]全文 [n]拒绝 [回车]暂缓 ")
+            )
+            .strip()
+            .lower()
+        )
+        if answer in ("y", "yes", "是", "同意", "允许", "确认"):
+            return True
+        if answer in ("n", "no", "否", "拒绝", "取消", "不同意"):
+            return False
+        if not answer:
+            return None
+        if answer in ("v", "view", "全文"):
+            for line in content.split("\n"):
+                console.print(_approval_text(line), markup=False, highlight=False)
+        else:
+            print_warning("未识别输入，尚未写入。请输入 y、v 或 n。")
+
+
+async def _ask_approval(tool_name: str, arguments: str) -> bool | None:
     console.print(f"需要授权 Approval required · {tool_name}", markup=False)
     try:
         args = json.loads(arguments)
     except ValueError:
         return False
+    if tool_name == "write_file":
+        if (
+            not isinstance(args, dict)
+            or set(args) != {"file_path", "content"}
+            or not all(isinstance(value, str) for value in args.values())
+        ):
+            return False
+        return await _ask_write_approval(args["file_path"], args["content"])
     console.print(json.dumps(args, ensure_ascii=False, indent=2), markup=False, highlight=False)
     answer = await _confirm("允许本次操作 Allow? [y/N] ")
     return answer.lower() in ("y", "yes", "是", "同意")
 
 
 async def _ask_plan_approval(plan_desc: str, tasks_info: list[dict[str, Any]]) -> str:
-    answer = await _confirm("批准执行计划 Approve this plan? [y]同意 [e]修改 [N]拒绝 ")
+    answer = await _confirm(
+        "批准计划 Approve this plan? [y]同意 [e]修改 [N]拒绝，操作另按权限审批 "
+    )
     if answer.lower() in ("y", "yes", "是", "同意"):
         return "yes"
     if answer.lower() in ("e", "edit", "修改"):

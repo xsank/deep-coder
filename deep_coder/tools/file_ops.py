@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from deep_coder.tools.base import Tool, ToolResult
-from deep_coder.tools.workspace import visible
+from deep_coder.tools.workspace import file_version, visible
 
 
 class ReadFileTool(Tool):
@@ -99,10 +101,36 @@ class WriteFileTool(Tool):
     async def execute(self, file_path: str, content: str, **_: Any) -> ToolResult:
         path = Path(file_path).expanduser().resolve()
         try:
+            version = file_version(path)
+            if version != "absent" and (
+                not path.is_file()
+                or not (path.stat().st_mode & 0o222)
+                or not os.access(path, os.W_OK)
+            ):
+                return ToolResult.error("目标不是可写的普通文件。")
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            # A failed encode, disk error, or interrupted write must leave the old file intact.
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+                tmp = Path(stream.name)
+                try:
+                    stream.write(content.encode("utf-8"))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    stream.close()
+                    if version == "absent":
+                        os.link(tmp, path)
+                    else:
+                        tmp.chmod(path.stat().st_mode & 0o777)
+                        if file_version(path) != version:
+                            return ToolResult.error("写入前文件已改变。", "snapshot_conflict")
+                        os.replace(tmp, path)
+                finally:
+                    stream.close()
+                    tmp.unlink(missing_ok=True)
             lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
             return ToolResult.ok(f"Written {lines} lines to {path}")
+        except FileExistsError:
+            return ToolResult.error("目标文件已被创建。", "snapshot_conflict")
         except Exception as e:
             return ToolResult.error(f"Failed to write file: {e}")
 
