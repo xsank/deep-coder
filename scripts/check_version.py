@@ -53,8 +53,10 @@ def main() -> None:
     if len(set(versions.values())) != 1:
         raise SystemExit(f"Inconsistent release versions: {versions}")
 
-    install = f"{project['name']}=={version}"
-    vsix = f"releases/download/v{version}/deep-coder-{version}.vsix"
+    release = f"https://github.com/xsank/deep-coder/releases/download/v{version}"
+    package = project["name"].replace("-", "_")
+    install = f"{release}/{package}-{version}-py3-none-any.whl"
+    vsix = f"{release}/deep-coder-{version}.vsix"
     documents = {
         "README.md": read(ROOT / "README.md"),
         "plugins/vscode/README.md": read(EXT / "README.md"),
@@ -66,10 +68,8 @@ def main() -> None:
                 raise SystemExit(f"{name} missing {expected}")
     if f"make release V={version}" not in read(ROOT / "CODER.md"):
         raise SystemExit("Update the CODER.md release example")
-    if not project["urls"]["Download"].endswith(f"/tag/v{version}") or not project["urls"][
-        "Changelog"
-    ].endswith(f"/v{version}/CHANGELOG.md"):
-        raise SystemExit("Update the PyPI release URLs")
+    if not project["urls"]["Download"].endswith(f"/tag/v{version}"):
+        raise SystemExit("Update the GitHub release URL")
 
     if args.notes:
         args.notes.write_text(notes + "\n", encoding="utf-8")

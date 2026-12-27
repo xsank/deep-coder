@@ -6,7 +6,7 @@
 
 需要 VS Code 1.85 或更高版本。升级时先关闭旧版 Deep Coder 服务。请同时更新命令行程序和插件，两个版本使用的审批协议不同。
 
-1. 执行 `python -m pip install --upgrade "deep-coder-cli==0.2.0"`，或下载[同版本独立程序](https://github.com/xsank/deep-coder/releases/tag/v0.2.0)。将 `deep-coder` 放入 PATH，也可在 `deep-coder.pythonPath` 设置**可执行程序**的完整路径。
+1. 从 [GitHub Releases](https://github.com/xsank/deep-coder/releases/tag/v0.2.0) 下载同版本独立程序，或使用 Python 3.10+ 安装 [wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep_coder_cli-0.2.0-py3-none-any.whl)，执行 `python -m pip install --upgrade ./deep_coder_cli-0.2.0-py3-none-any.whl`。将 `deep-coder` 放入 PATH，也可在 `deep-coder.pythonPath` 设置**可执行程序**的完整路径。
 2. 在启动 VS Code 的环境中设置 `DEEPSEEK_API_KEY`，或在用户目录 `~/.deep-coder/config.toml` 的 `[model]` 下配置 `api_key`。先运行 `deep-coder --doctor` 检查本地配置。
 3. 下载 [deep-coder-0.2.0.vsix](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，在 VS Code 的扩展菜单选择“从 VSIX 安装”。也可以在下载目录执行 `code --install-extension ./deep-coder-0.2.0.vsix`。
 4. 重载窗口并打开可信任的项目文件夹。在 Deep Coder 侧栏输入 `/model` 确认当前路由模式及模型。若服务未连接，检查 `deep-coder --version` 是否输出 `deep-coder 0.2.0`，以及插件所用的可执行文件路径。

@@ -1,34 +1,47 @@
 # Deep Coder
 
 [![CI](https://github.com/xsank/deep-coder/actions/workflows/ci.yml/badge.svg)](https://github.com/xsank/deep-coder/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/deep-coder-cli)](https://pypi.org/project/deep-coder-cli/)
+[![GitHub Release](https://img.shields.io/github/v/release/xsank/deep-coder)](https://github.com/xsank/deep-coder/releases/latest)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Coverage](https://raw.githubusercontent.com/xsank/deep-coder/v0.2.0/assets/coverage-badge.svg)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](https://github.com/xsank/deep-coder/blob/v0.2.0/LICENSE)
+![Coverage](https://raw.githubusercontent.com/xsank/deep-coder/main/assets/coverage-badge.svg)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](https://github.com/xsank/deep-coder/blob/main/LICENSE)
 
-Deep Coder 是一款面向中文开发者的终端编程助手，提供配套的 [VS Code 插件](https://github.com/xsank/deep-coder/blob/v0.2.0/plugins/vscode/README.md)。输入一个任务，查看计划，逐项确认文件修改和命令，再检查差异与验收结果。
+Deep Coder 是一款面向中文开发者的终端编程助手，提供配套的 [VS Code 插件](https://github.com/xsank/deep-coder/blob/main/plugins/vscode/README.md)。输入一个任务，查看计划，逐项确认文件修改和命令，再检查差异与验收结果。
 
 默认直连 `https://api.deepseek.com`。根据本地规则判断任务复杂度，自动选择 `deepseek-flash` 或 `deepseek-v4-pro`。Python 依赖 `openai` 负责兼容协议通信，无需 OpenAI 账号或海外模型。默认关闭联网搜索、抓取和文件上传。运行模型仍需要网络和 DeepSeek API Key。
 
 ## 安装或升级到 0.2.0
 
-[GitHub 下载与校验文件](https://github.com/xsank/deep-coder/releases/tag/v0.2.0) · [PyPI](https://pypi.org/project/deep-coder-cli/0.2.0/) · [更新日志](https://github.com/xsank/deep-coder/blob/v0.2.0/CHANGELOG.md)
+从 0.2.0 起，Deep Coder 仅在 [GitHub Releases](https://github.com/xsank/deep-coder/releases/tag/v0.2.0) 发布。升级时请下载新版本的独立程序、wheel 或插件。详见[更新日志](https://github.com/xsank/deep-coder/blob/main/CHANGELOG.md)。
 
-**推荐使用 Python 3.10 或更高版本**。在虚拟环境中执行以下命令，已有安装时可直接升级。
+### 使用独立程序
+
+按操作系统和处理器选择发布页中的附件，解压后将 `deep-coder` 或 `deep-coder.exe` 放入 `PATH`。独立程序已包含 Python 运行环境。
+
+| 环境 | 下载文件 |
+|---|---|
+| Linux x86_64 | 文件名含 `linux` 和 `x86_64` 的 `.tar.gz`。若提示缺少 `GLIBC`，请优先选择兼容包或使用下方的 wheel。 |
+| Windows x64 | `deep-coder-0.2.0-windows-amd64.zip` |
+| macOS | 按 `uname -m` 结果选择 `macos-arm64` 或 `macos-x86_64`。如无对应架构，请使用 wheel。 |
+| VS Code | [deep-coder-0.2.0.vsix](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，需配套同版本 CLI |
+
+### 使用 Python 3.10 或更高版本
+
+在虚拟环境中直接从 GitHub 安装或升级。
 
 ```bash
-python -m pip install --upgrade "deep-coder-cli==0.2.0"
+python -m pip install --upgrade "https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep_coder_cli-0.2.0-py3-none-any.whl"
 deep-coder --version
 ```
 
-使用国内镜像时可在安装命令末尾加上 `-i https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple`。若镜像尚未同步，可从发布页下载 `deep_coder_cli-0.2.0-py3-none-any.whl`，用 `python -m pip install --upgrade ./deep_coder_cli-0.2.0-py3-none-any.whl` 安装。从源码安装可在项目根目录执行 `python -m pip install .`。
+若已手动下载 [wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep_coder_cli-0.2.0-py3-none-any.whl)，可在下载目录执行 `python -m pip install --upgrade ./deep_coder_cli-0.2.0-py3-none-any.whl`。pip 会从当前配置的依赖源安装所需的第三方库。从源码安装可在项目根目录执行 `python -m pip install .`。
 
-**独立程序**无需安装 Python。根据系统和 CPU 架构从发布页选择 Linux 或 macOS 的 `.tar.gz`、Windows 的 `.zip`。用同页的 `SHA256SUMS` 核对下载文件，解压后将可执行程序放到 `PATH` 中。以 Linux x86_64 为例，在下载目录运行以下命令。
+### 校验与迁移
+
+下载同一发布页中的 [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.0/SHA256SUMS)，核对对应文件的 SHA-256。以 Linux 上的 wheel 为例，安装前在下载目录执行以下命令。
 
 ```bash
-grep '  deep-coder-0.2.0-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
-tar -xzf deep-coder-0.2.0-linux-x86_64.tar.gz
-./deep-coder --version
+grep -F '  deep_coder_cli-0.2.0-py3-none-any.whl' SHA256SUMS | sha256sum -c -
 ```
 
 **从 0.1.0 升级**时，请同步更新 CLI 与 [VS Code 插件 0.2.0](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，关闭旧服务并重载 VS Code 窗口。项目配置中的服务地址、模型、预算及验收命令请迁移至 `~/.deep-coder/config.toml`。新版本默认自动选择模型，联网检索和文档上传仍需单独开启。
@@ -186,4 +199,4 @@ python benchmarks/compare.py --live --variants auto parallel flash --repeat 1 --
 
 每轮包含单文件修复、跨文件重命名、独立多文件修改。使用临时目录与文件工具，检查预期文件集合和 Python 语法树，不执行生成的代码。输出错误数、通过率、已通过但未报告完成次数、误报完成次数、P50/P95 和包含失败费用的每成功任务成本。`passed` 表示文件集合和语法树正确，`reported` 表示 Agent 报告完成，`completed` 同时满足两项。`cny_per_completed` 将该策略所有试验的总费用除以 `completed`，分母为零时返回 `null`。每次试验的 `route` 记录各阶段的模型。默认回放只验证软件流程。三个受控样例不足以推断真实项目的成功率或成本优势。
 
-[版本说明](https://github.com/xsank/deep-coder/blob/v0.2.0/CHANGELOG.md) · [AGPL-3.0](https://github.com/xsank/deep-coder/blob/v0.2.0/LICENSE)
+[版本说明](https://github.com/xsank/deep-coder/blob/main/CHANGELOG.md) · [AGPL-3.0](https://github.com/xsank/deep-coder/blob/main/LICENSE)

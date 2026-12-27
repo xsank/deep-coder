@@ -96,7 +96,6 @@
     "watch": "webpack --mode development --watch",
     "lint": "tsc --noEmit && node --check media/chat.js",
     "package": "vsce package --no-dependencies",
-    "publish": "vsce publish --no-dependencies",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {

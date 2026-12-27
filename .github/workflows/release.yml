@@ -50,67 +50,73 @@ jobs:
           path: plugins/vscode/*.vsix
           if-no-files-found: error
 
-  build-binary:
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux
-          - os: macos-latest
-            platform: macos
-          - os: windows-latest
-            platform: windows
-    runs-on: ${{ matrix.os }}
+  build-linux:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ./scripts/build_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Install dependencies
-        run: pip install -e ".[build]"
-
-      - name: Build binary
-        run: pyinstaller deep_coder.spec
-
-      - name: Get version
-        id: version
-        shell: bash
-        run: |
-          VERSION=${GITHUB_REF#refs/tags/v}
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Package binary (Linux and macOS)
-        if: matrix.platform != 'windows'
-        run: |
-          cd dist
-          tar czf deep-coder-${{ steps.version.outputs.version }}-${{ matrix.platform }}-$(uname -m).tar.gz deep-coder
-          rm deep-coder
-
-      - name: Package binary (Windows)
-        if: matrix.platform == 'windows'
+      - run: pip install -e ".[build]"
+      - run: pyinstaller deep_coder.spec
+      - name: Package Windows binary
         shell: pwsh
         run: |
-          cd dist
-          Compress-Archive -Path deep-coder.exe -DestinationPath "deep-coder-${{ steps.version.outputs.version }}-windows-amd64.zip"
-          Remove-Item deep-coder.exe
-
+          $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          Compress-Archive -Path dist/deep-coder.exe -DestinationPath "dist/deep-coder-$version-windows-amd64.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.platform }}
-          path: dist/
+          name: dist-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # A macOS runner shortage must not prevent the other downloads from shipping.
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[build]"
+      - run: pyinstaller deep_coder.spec
+      - run: tar -C dist -czf "deep-coder-${GITHUB_REF_NAME#v}-macos-$(uname -m).tar.gz" deep-coder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.os }}
+          path: deep-coder-*.tar.gz
           if-no-files-found: error
 
   publish:
     permissions:
       contents: write
-    needs: [build-wheel, build-binary, build-vsix]
+    needs: [build-wheel, build-linux, build-windows, build-vsix]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: all-artifacts
+          pattern: dist-*
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
 
       - name: Collect release files
         run: |
@@ -124,22 +130,36 @@ jobs:
         with:
           files: release/*
           name: Deep Coder ${{ github.ref_name }}
-          body_path: all-artifacts/release-notes/release-notes.md
+          body_path: release-notes.md
           fail_on_unmatched_files: true
 
-  publish-pypi:
-    needs: publish
-    if: ${{ !contains(github.ref, '-') }}
-    runs-on: ubuntu-latest
+  attach-macos:
+    needs: [publish, build-macos]
+    if: ${{ always() && needs.publish.result == 'success' }}
     permissions:
-      id-token: write
+      contents: write
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dist-wheel
-          path: dist/
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
-          skip-existing: true
+          pattern: mac-*
+          merge-multiple: true
+          path: mac
+      - name: Attach available macOS builds and update checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! compgen -G 'mac/*.tar.gz' > /dev/null; then
+            echo "::warning::No macOS builds available"
+            exit 0
+          fi
+          mkdir release
+          cd release
+          gh release download "$GITHUB_REF_NAME"
+          sha256sum -c SHA256SUMS
+          cp ../mac/*.tar.gz .
+          sha256sum deep* > SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" ../mac/*.tar.gz --clobber
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS --clobber

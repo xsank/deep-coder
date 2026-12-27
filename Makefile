@@ -1,4 +1,4 @@
-.PHONY: clean lint test coverage coverage-badge benchmark check wheel pyinstaller vscode publish release all
+.PHONY: clean lint test coverage coverage-badge benchmark check wheel pyinstaller vscode release all
 
 clean:
 	rm -rf build/ dist/ *.egg-info coverage.xml htmlcov/ plugins/vscode/dist/
@@ -31,9 +31,6 @@ pyinstaller:
 
 vscode:
 	cd plugins/vscode && npm ci --ignore-scripts && npm run lint && npm test && npm run compile && npm run package
-
-publish: wheel
-	twine upload dist/deep_coder_cli-*.whl dist/deep_coder_cli-*.tar.gz
 
 release:
 	./scripts/release.sh $(V)

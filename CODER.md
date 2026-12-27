@@ -14,6 +14,6 @@
 1. 同步 `pyproject.toml`、`deep_coder/__init__.py`、插件 `package.json` 与 `package-lock.json`。更新项目和插件各自的 README、CHANGELOG，以及本文中的发布示例。项目更新日志最上方的二级标题使用版本号。
 2. 执行 `python scripts/check_version.py v0.2.0`、`make check`、`make vscode` 和 `python -m build`。检查打包内容，提交发布所需的改动。
 3. 在干净的 `main` 分支执行 `make release V=0.2.0`。脚本再次检查版本和测试，创建本地标签并原子推送分支与标签。若推送中断，先比较本地与远端引用，避免覆盖已有标签。
-4. 标签触发 `.github/workflows/release.yml`。GitHub Release 使用项目更新日志的当期内容，附带 wheel、源码包、各平台独立程序、VSIX 和校验文件。PyPI 步骤使用 `PYPI_API_TOKEN` 或已配置的可信发布者。请核对 GitHub 附件和 PyPI 版本，避免重复手动上传。
+4. 标签触发 `.github/workflows/release.yml`。GitHub Release 使用项目更新日志的当期内容，附带 wheel、源码包、各平台独立程序、VSIX 和校验文件。从 0.2.0 起只通过 GitHub Releases 分发。核对附件、安装说明和 `SHA256SUMS`，确认下载的 CLI 与插件版本一致。
 
 完整配置与操作边界见 README.md。不要把 API Key、构建产物、node_modules 或私有包源写入仓库。

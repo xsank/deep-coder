@@ -4,11 +4,17 @@
 
 2026-12-27
 
-本版默认按任务选择 DeepSeek 模型，增加独立验收、中文交互和可选的搜索与文档工具。
+从本版起，Deep Coder 仅在 [GitHub Releases](https://github.com/xsank/deep-coder/releases/tag/v0.2.0) 发布。默认按任务选择 DeepSeek 模型，增加独立验收、中文交互和可选的搜索与文档工具。
 
 ### 安装与升级
 
-- 使用 Python 3.10 或更高版本，执行 `python -m pip install --upgrade "deep-coder-cli==0.2.0"`。也可以下载匹配系统和处理器的独立程序，使用 `SHA256SUMS` 核验。
+- 下载与系统和处理器匹配的独立程序，使用 [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.0/SHA256SUMS) 核验后解压。若遇到 `GLIBC` 版本错误，可使用兼容包或 wheel。
+- 使用 Python 3.10 或更高版本时，可直接安装或升级 [wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep_coder_cli-0.2.0-py3-none-any.whl)。
+
+```bash
+python -m pip install --upgrade "https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep_coder_cli-0.2.0-py3-none-any.whl"
+```
+
 - 执行 `deep-coder --version` 确认版本，使用 `deep-coder --doctor` 检查本地配置。后者不会调用模型。
 - 使用 VS Code 时，请同步安装 [deep-coder-0.2.0.vsix](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，关闭旧服务并重载窗口。
 - 从 0.1.0 升级时，请把项目中的服务地址、模型、预算、验收命令和自动审批偏好迁移到用户配置 `~/.deep-coder/config.toml`。项目配置无法放宽用户授权。费用显示改为人民币估算。
@@ -26,7 +32,7 @@
 - 简单任务可在本地生成受限计划。单文件定向编辑需要真实差异，独立检查通过时可省略模型复核。文件操作增加工作区校验、按次撤销和覆盖冲突检测。
 - VS Code 支持计划与操作审批、进度、差异和报告回传，修复同一连接上的审批阻塞与 `/review`。本机服务采用连接令牌。
 
-[配置与使用说明](https://github.com/xsank/deep-coder/blob/v0.2.0/README.md) · [插件说明](https://github.com/xsank/deep-coder/blob/v0.2.0/plugins/vscode/README.md) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.1.0...v0.2.0)
+[配置与使用说明](https://github.com/xsank/deep-coder/blob/main/README.md) · [插件说明](https://github.com/xsank/deep-coder/blob/main/plugins/vscode/README.md) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.1.0...v0.2.0)
 
 ## 0.1.0
 
