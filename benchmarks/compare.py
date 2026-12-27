@@ -1,7 +1,8 @@
 """Compare DeepSeek role assignments on small, isolated file-edit tasks.
 
 The default replay uses fixed responses and never calls a model. With --live, only
-the generated fixtures and prompts are sent to DeepSeek. No generated code is run.
+the fixture files and prompts are sent to DeepSeek. The real suite tests generated
+edits only in isolated Docker containers.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import contextlib
 import io
 import json
 import math
+import multiprocessing
 import statistics
 import sys
 import tempfile
@@ -26,6 +28,11 @@ from deep_coder.config import DEFAULT_BASE_URL, Config
 from deep_coder.display import console
 from deep_coder.tools.base import ToolRegistry
 from deep_coder.tools.file_ops import EditFileTool, ReadFileTool, WriteFileTool
+
+if __package__:
+    from . import regressions
+else:
+    import regressions
 
 VARIANTS = {
     "flash": (FLASH, FLASH, 1),
@@ -121,7 +128,8 @@ def replay(files, case):
 
 
 async def trial(case, variant, args):
-    prompt, files = CASES[case]
+    real = args.suite == "real"
+    prompt, files = (regressions.CASES if real else CASES)[case]
     planner, executor, workers = VARIANTS[variant]
     cfg = Config(shell_allowed=False, approval_policy="auto")
     cfg.agent.max_workers = workers
@@ -159,22 +167,39 @@ async def trial(case, variant, args):
                     timeout=args.timeout,
                 )
         except Exception as exc:
-            error = type(exc).__name__
+            error = "budget" if "预算" in str(exc) else type(exc).__name__
         finally:
             await client.aclose()
-        passed = matches(root, files)
+        elapsed = time.monotonic() - start
+        if real:
+            passed = False
+            if {p.name for p in root.iterdir()} == set(files) and all(
+                (root / name).is_file() and (root / name).stat().st_size <= 262144 for name in files
+            ):
+                candidate = {name: (root / name).read_text(encoding="utf-8") for name in files}
+                passed = regressions.verify(case, candidate, docker=args.live or args.docker)
+        else:
+            passed = matches(root, files)
         reported = agent.last_status == "complete"
         return dict(
             case=case,
             variant=variant,
             route=agent.route_summary(),
+            agent_status=agent.last_status,
+            budget_reached=(client.usage.total_cost >= args.budget) if args.live else None,
+            net_changes=[Path(path).name for path, _, _ in registry.snapshots.get_diffs()],
             passed=passed,
             reported=reported,
             false_complete=reported and not passed,
-            seconds=round(time.monotonic() - start, 4),
+            seconds=round(elapsed, 4),
             error=error,
             cost_cny=client.usage.total_cost if args.live else None,
             requests=client.usage.total_requests if args.live else None,
+            prompt_tokens=client.usage.total_prompt_tokens if args.live else None,
+            output_tokens=client.usage.total_completion_tokens if args.live else None,
+            cached_tokens=client.usage.cached_tokens if args.live else None,
+            flash_requests=client.usage.flash_requests if args.live else None,
+            pro_requests=client.usage.pro_requests if args.live else None,
             estimated_requests=client.usage.estimated_requests if args.live else None,
         )
 
@@ -194,6 +219,9 @@ def summarize(rows):
             passed=success,
             completed=completed,
             pass_rate=success / len(items),
+            completion_rate=completed / len(items),
+            budget_stops=sum(i["error"] == "budget" for i in items),
+            timeouts=sum(i["error"] == "TimeoutError" for i in items),
             reported=sum(i["reported"] for i in items),
             passed_unreported=sum(i["passed"] and not i["reported"] for i in items),
             false_complete=sum(i["false_complete"] for i in items),
@@ -208,24 +236,53 @@ def summarize(rows):
     return summary
 
 
-async def run(args):
+def _run_one(job):
+    case, variant, repeat, args = job
+    row = asyncio.run(trial(case, variant, args))
+    row["repeat"] = repeat
+    return row
+
+
+def run(args):
     rows = []
-    for _ in range(args.repeat):
-        for case in CASES:
-            for variant in args.variants:
-                rows.append(await trial(case, variant, args))
-                if args.live:
-                    print(
-                        case,
-                        variant,
-                        rows[-1]["passed"],
-                        rows[-1]["cost_cny"],
-                        file=sys.stderr,
-                        flush=True,
-                    )
+    cases = regressions.CASES if args.suite == "real" else CASES
+    if args.suite == "real":
+        for case, (_, files) in cases.items():
+            for i in (0, 1):
+                code = {k: pair[i] for k, pair in files.items()}
+                if regressions.verify(case, code, docker=args.live or args.docker) != bool(i):
+                    raise SystemExit(f"评测前置检查失败 {case}，请检查初始代码、参考实现与运行环境")
+    jobs = []
+    for repeat in range(args.repeat):
+        for n, case in enumerate(cases):
+            offset = (n + repeat) % len(args.variants)
+            for variant in args.variants[offset:] + args.variants[:offset]:
+                jobs.append((case, variant, repeat + 1, args))
+    with contextlib.ExitStack() as stack:
+        if args.jobs > 1:
+            pool = stack.enter_context(multiprocessing.get_context("spawn").Pool(args.jobs))
+            results = pool.imap_unordered(_run_one, jobs)
+        else:
+            results = map(_run_one, jobs)
+        for row in results:
+            rows.append(row)
+            if args.live:
+                print(json.dumps(row, ensure_ascii=False), file=sys.stderr, flush=True)
     print(
         json.dumps(
-            {"mode": "live" if args.live else "replay", "summary": summarize(rows), "trials": rows},
+            {
+                "mode": "live" if args.live else "replay",
+                "suite": args.suite,
+                "jobs": args.jobs,
+                "verifier": (
+                    ("docker" if args.live or args.docker else "reference-only")
+                    if args.suite == "real"
+                    else "ast"
+                ),
+                "budget_per_trial": args.budget if args.live else None,
+                "summary": summarize(rows),
+                "trials": rows,
+            },
             indent=2,
             ensure_ascii=False,
         )
@@ -239,9 +296,20 @@ if __name__ == "__main__":
     parser.add_argument(
         "--live", action="store_true", help="Send fixtures to DeepSeek, incurs costs"
     )
+    parser.add_argument("--suite", choices=("smoke", "real"), default="smoke")
+    parser.add_argument(
+        "--docker", action="store_true", help="Use Docker even for real-suite reference replay"
+    )
     parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS), default=list(VARIANTS))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--budget", type=float, default=1.0, help="Soft limit per trial in CNY")
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        choices=range(1, 9),
+        default=1,
+        help="Independent trial processes, separate from worker concurrency",
+    )
     parser.add_argument("--timeout", type=int, default=240)
     args = parser.parse_args()
     if not math.isfinite(args.budget) or min(args.repeat, args.budget, args.timeout) <= 0:
@@ -256,4 +324,4 @@ if __name__ == "__main__":
         args.api_key = cfg.model.api_key
         if cfg.agent.budget_cny:
             args.budget = min(args.budget, cfg.agent.budget_cny)
-    asyncio.run(run(args))
+    run(args)

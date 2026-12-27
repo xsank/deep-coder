@@ -172,7 +172,7 @@ async def test_revision_keeps_scope():
     approval = AsyncMock(return_value="yes")
     o.set_plan_approval_handler(approval)
     await o.process(CHANGE)
-    assert roles(o) == [FLASH, FLASH, FLASH, PRO]
+    assert roles(o) == [FLASH] * 4
     assert approval.await_count == 2 and not Path("other.py").exists()
     assert o.last_status != "complete"
 
@@ -181,7 +181,7 @@ async def test_revision_keeps_scope():
 async def test_unsupported_completion_cannot_pass(request_text):
     o = build("已完成", "已完成", COMPLETE)
     await o.process(request_text)
-    assert roles(o) == [FLASH, PRO, PRO]
+    assert roles(o) == [FLASH] * 3
     assert o.last_status != "complete"
 
 
@@ -211,7 +211,7 @@ async def test_external_request_is_not_replayed(monkeypatch):
     monkeypatch.setattr(o.tool_registry.get("web_search"), "execute", search)
     await o.process("联网搜索 python")
     search.assert_awaited_once()
-    assert roles(o) == [FLASH, FLASH, PRO]
+    assert roles(o) == [FLASH] * 3
     assert o.last_status != "complete"
 
 
@@ -219,14 +219,14 @@ async def test_timeout_after_change_does_not_replay():
     o = build(EDIT, TimeoutError(), MORE)
     o.config.approval_policy = "auto"
     await o.process(CHANGE)
-    assert roles(o) == [FLASH, FLASH, PRO]
+    assert roles(o) == [FLASH] * 3
     assert o.last_status != "complete" and "不自动重放" in o.conversation[-1]["content"]
 
 
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("auto", [FLASH, FLASH, PRO, PRO]),
+        ("auto", [FLASH] * 4),
         ("economy", [FLASH] * 4),
         ("quality", [PRO] * 4),
     ],
@@ -234,26 +234,26 @@ async def test_timeout_after_change_does_not_replay():
 async def test_retry_model_is_local_to_the_task(mode, expected):
     o = build(one_task("first"), RuntimeError("retry"), "recovered", COMPLETE)
     o.config.agent.routing_mode = mode
-    await o.process("修复样例")
+    await o.process("诊断样例")
     assert o.last_status == "complete" and roles(o) == expected
     assert o.config.agent.routing_mode == mode
 
 
 async def test_auto_repairs_malformed_plan_and_review():
     o = build(block({"tasks": []}), one_task("task"), "work", COMPLETE)
-    await o.process("修复样例")
-    assert roles(o) == [FLASH, PRO, FLASH, PRO]
+    await o.process("诊断样例")
+    assert roles(o) == [FLASH] * 4
     for invalid in ("done", block({"status": "complete"}), block({"status": "continue"})):
         o = build(one_task("task"), "work", invalid, COMPLETE)
-        await o.process("修复样例")
-        assert roles(o) == [FLASH, FLASH, FLASH, PRO]
+        await o.process("诊断样例")
+        assert roles(o) == [FLASH] * 4
         assert o.last_status == "complete"
 
 
-async def test_failed_review_upgrades_next_round_only():
+async def test_first_followup_stays_on_flash():
     o = build(one_task("task"), "first", MORE, "second", COMPLETE, "hello")
-    await o.process("修复样例")
-    assert roles(o) == [FLASH, FLASH, FLASH, PRO, PRO]
+    await o.process("诊断样例")
+    assert roles(o) == [FLASH] * 5
     await o.process("今天怎么样")
     assert roles(o)[-1] == FLASH and "补做" not in o.route_summary()
 
@@ -352,14 +352,14 @@ async def test_ws_mode_and_route_are_session_scoped():
     assert all(role == FLASH for role, _ in script.log)
 
 
-async def test_budget_reached_before_upgrade_blocks_the_pro_retry():
+async def test_budget_reached_before_planning_blocks_all_models():
     from deep_coder.client import UsageStats
 
     o = build(one_task("task"), RuntimeError("interrupted"))
     o.tool_registry.usage = UsageStats(budget_cny=0.01, flash_cost=0.01)
     with pytest.raises(RuntimeError, match="预算"):
-        await o.process("修复样例")
-    assert roles(o) == [FLASH, FLASH]
+        await o.process("诊断样例")
+    assert roles(o) == []
     assert "Pro" not in o.route_summary()
 
 

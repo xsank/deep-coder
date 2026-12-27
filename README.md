@@ -10,9 +10,9 @@ Deep Coder 是一款面向中文开发者的终端编程助手，提供配套的
 
 默认直连 `https://api.deepseek.com`。根据本地规则判断任务复杂度，自动选择 `deepseek-flash` 或 `deepseek-v4-pro`。Python 依赖 `openai` 负责兼容协议通信，无需 OpenAI 账号或海外模型。默认关闭联网搜索、抓取和文件上传。运行模型仍需要网络和 DeepSeek API Key。
 
-## 安装或升级到 0.2.0
+## 安装或升级到 0.2.1
 
-从 0.2.0 起，Deep Coder 仅在 [GitHub Releases](https://github.com/xsank/deep-coder/releases/tag/v0.2.0) 发布。升级时请下载新版本的独立程序、wheel 或插件。详见[更新日志](https://github.com/xsank/deep-coder/blob/main/CHANGELOG.md)。
+从 0.2.0 起，Deep Coder 仅在 [GitHub Releases](https://github.com/xsank/deep-coder/releases/tag/v0.2.1) 发布。升级时请下载新版本的独立程序、wheel 或插件。详见[更新日志](https://github.com/xsank/deep-coder/blob/main/CHANGELOG.md)。
 
 ### 使用独立程序
 
@@ -21,30 +21,30 @@ Deep Coder 是一款面向中文开发者的终端编程助手，提供配套的
 | 环境 | 下载文件 |
 |---|---|
 | Linux x86_64 | 文件名含 `linux` 和 `x86_64` 的 `.tar.gz`。若提示缺少 `GLIBC`，请优先选择兼容包或使用下方的 wheel。 |
-| Windows x64 | `deep-coder-0.2.0-windows-amd64.zip` |
+| Windows x64 | `deep-coder-0.2.1-windows-amd64.zip` |
 | macOS | 按 `uname -m` 结果选择 `macos-arm64` 或 `macos-x86_64`。如无对应架构，请使用 wheel。 |
-| VS Code | [deep-coder-0.2.0.vsix](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，需配套同版本 CLI |
+| VS Code | [deep-coder-0.2.1.vsix](https://github.com/xsank/deep-coder/releases/download/v0.2.1/deep-coder-0.2.1.vsix)，需配套同版本 CLI |
 
 ### 使用 Python 3.10 或更高版本
 
 在虚拟环境中直接从 GitHub 安装或升级。
 
 ```bash
-python -m pip install --upgrade "https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep_coder_cli-0.2.0-py3-none-any.whl"
+python -m pip install --upgrade "https://github.com/xsank/deep-coder/releases/download/v0.2.1/deep_coder_cli-0.2.1-py3-none-any.whl"
 deep-coder --version
 ```
 
-若已手动下载 [wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep_coder_cli-0.2.0-py3-none-any.whl)，可在下载目录执行 `python -m pip install --upgrade ./deep_coder_cli-0.2.0-py3-none-any.whl`。pip 会从当前配置的依赖源安装所需的第三方库。从源码安装可在项目根目录执行 `python -m pip install .`。
+若已手动下载 [wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.1/deep_coder_cli-0.2.1-py3-none-any.whl)，可在下载目录执行 `python -m pip install --upgrade ./deep_coder_cli-0.2.1-py3-none-any.whl`。pip 会从当前配置的依赖源安装所需的第三方库。从源码安装可在项目根目录执行 `python -m pip install .`。
 
 ### 校验与迁移
 
-下载同一发布页中的 [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.0/SHA256SUMS)，核对对应文件的 SHA-256。以 Linux 上的 wheel 为例，安装前在下载目录执行以下命令。
+下载同一发布页中的 [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.1/SHA256SUMS)，核对对应文件的 SHA-256。以 Linux 上的 wheel 为例，安装前在下载目录执行以下命令。
 
 ```bash
-grep -F '  deep_coder_cli-0.2.0-py3-none-any.whl' SHA256SUMS | sha256sum -c -
+grep -F '  deep_coder_cli-0.2.1-py3-none-any.whl' SHA256SUMS | sha256sum -c -
 ```
 
-**从 0.1.0 升级**时，请同步更新 CLI 与 [VS Code 插件 0.2.0](https://github.com/xsank/deep-coder/releases/download/v0.2.0/deep-coder-0.2.0.vsix)，关闭旧服务并重载 VS Code 窗口。项目配置中的服务地址、模型、预算及验收命令请迁移至 `~/.deep-coder/config.toml`。新版本默认自动选择模型，联网检索和文档上传仍需单独开启。
+**从 0.1.0 升级**时，请同步更新 CLI 与 [VS Code 插件 0.2.1](https://github.com/xsank/deep-coder/releases/download/v0.2.1/deep-coder-0.2.1.vsix)，关闭旧服务并重载 VS Code 窗口。项目配置中的服务地址、模型、预算及验收命令请迁移至 `~/.deep-coder/config.toml`。新版本默认自动选择模型，联网检索和文档上传仍需单独开启。
 
 ## 配置 DeepSeek
 
@@ -80,6 +80,8 @@ deep-coder
 | `/mode`、`/mode economy` | 查看模式，或在当前会话切换模式 |
 | `/cost`、`/model`、`/config` | 查看人民币费用估算、最近一次任务用到的模型和生效配置 |
 | `/diff`、`/undo`、`/init` | 查看文件工具累计差异、逐次撤销、生成 CODER.md |
+| `/checkpoints`、`/restore [ID]`、`/rollback [ID]` | 列出工作区最近 20 条任务、从断点继续、确认后回滚整次任务的文件修改 |
+| `/context add 路径`、`/context list`、`/context remove 路径`、`/context clear` | 添加、查看、移除或清空选中的代码 |
 | `/save [名称]`、`/resume [名称]`、`/compact`、`/clear` | 保存、恢复、压缩对话，或清空对话和撤销记录 |
 | `/remember <内容>`、`/memory` | 保存和管理记忆 |
 | `! git status`、`/help`、`/exit` | 直接执行命令、帮助、退出 |
@@ -101,7 +103,8 @@ deep-coder --mode economy
 在终端或 VS Code 聊天框输入 `/mode quality` 切换到质量优先，输入 `/mode auto` 恢复自动选择。`/model` 显示当前配置和最近一次任务的模型选择，`/cost` 显示累计费用。VS Code 侧栏底部可悬停查看完整路径。断开连接会恢复服务启动时的模式。
 
 - 明确的只读查询、单次搜索、OCR 和单文件定向修改可由本地直接生成待审批计划。例如“把 src/app.py 的超时改为 30”。单文件修改只允许读取和编辑目标文件。只读任务需要工具成功返回。修改任务必须有真实差异，且配置的 `verify_command` 成功后才可省略模型复核。请确保该命令覆盖目标行为。
-- `auto` 下，计划无效、可安全重试的执行失败、验收格式异常、必跑检查失败或验收要求补做时，相关阶段可以升级到 Pro。计划达到五项任务或执行中发现敏感操作也会加强复核。检查失败会阻止报完成。已经尝试写入、发起外部请求或遇到拒绝的失败任务不会自动重放。
+- `auto` 下，常规任务的计划格式纠正、安全重试、验收格式纠正和第一次补做使用 Flash。连续两轮要求补做时，只有剩余额度能覆盖 Pro 执行和复核的预估费用，才升级这两个阶段。未设置预算时不做额度限制。
+- 计划达到五项任务、涉及敏感操作或执行时发现敏感路径，会加强复核。敏感任务不会为省钱而降低复核要求。必跑检查失败时，预算充足可由 Pro 复核，仍须通过检查才能报告完成。已经尝试写入、发起外部请求或遇到拒绝的失败任务不会自动重放。
 - 路由可能误判。涉及关键操作时可提前切换到 `quality`。路由模式与 `approval_policy` 分开设置，切换不改变审批、工具开关和会话软预算。`/search`、`/ocr` 等直接命令按各自接口执行，外部工具费用另计。
 
 ## DeepSeek 搜索、文件解析与 OCR
@@ -165,14 +168,47 @@ off_peak_dates = []
 - 例如可设置 `verify_command = "python -m pytest -q"`。对每轮执行成功的计划单独运行，包含分析任务。请按当前仓库选择命令。命令被拒、失败或缺少退出码时不能通过验收。
 - 项目级 `.deep-coder/config.toml` 可配置并发、超时、迭代次数、上下文及部分模型参数，兼容旧的项目密钥。它不能更换服务地址、模型、预算、验收命令或放宽用户权限。旧项目中的这些设置请迁移到用户级配置。
 - 环境变量 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_PRO_MODEL`、`DEEPSEEK_FLASH_MODEL` 最后生效。自定义地址会收到 API Key、对话和相关代码，务必确认其可信。
-- `budget_cny` 为单会话软预算，0 表示关闭。达到阈值后拦截新请求，已发出的并发调用可能超出预算。`/clear` 不重置费用。优先使用 API 返回的用量，流式响应缺失用量时按内容估算。自定义未知模型单列未计价，启用预算时阻止未知模型调用。
+- `budget_cny` 为单会话人民币软预算，默认 0 表示关闭。设置后 CLI 和 VS Code 可通过 `/cost` 查看已用费用、当前可用额度、复核预留与在途请求估算。`/clear` 不重置已用费用。优先使用 API 返回的用量，流式响应缺失用量时按内容估算。自定义未知模型单列未计价，启用预算时会阻止未知价格的调用。
 - [人民币费率](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)按 2026-12-27 的官方文档实现。按请求记账时的北京时间计算，工作日 09–12 时和 14–18 时为峰时，其余时间半价。额外的法定节假日通过 `off_peak_dates` 配置，例如 `["2027-01-01"]`。命中缓存单独计价，工具费用见上节。中断、计费时点和价格变化可能造成偏差，以平台账单为准。
+
+### 给最终复核留出预算
+
+在 `~/.deep-coder/config.toml` 的 `[agent]` 下设置 `budget_cny = 1.0`，即可为整个会话设置 1 元软预算。项目配置不能覆盖此值。
+
+1. 规划前按复核模型、用户请求、项目说明和当前费率预估复核费用。每轮执行前按任务数量和复核模型重新计算，同一轮并行任务共享一份预留。预留金额不计入已用费用。
+2. 调用模型前按输入缓存未命中估算费用，扣除复核预留、未知文档页数和并发在途占用后，限制单次输出长度。剩余额度不足时会等待在途请求释放占用，或暂停任务。搜索、抓取、OCR 和文件上传也检查可用额度。
+3. 进入复核时释放该轮预留，使用实际复核输入重新计算可用输出。任务中断、取消或提前结束后也会释放。输出截断、缺少修改证据、检查失败都不能通过验收。已获批任务因预算暂停时，可在额度充足的会话中使用 `/restore ID` 继续。
+
+预留是估算值。超长工具结果、文件解析、计费时段变化和未返回的用量仍可能使实际支出产生偏差。预算不足时可能在生成完整结果前停止，预留也无法保证复核一定能完成。
+
+## 任务验收、恢复与回滚
+
+修改请求由用户意图、计划描述和文件工具共同判定。常规计划和快捷编辑都会检查本次请求的文件净变化。只读取、写回相同内容、改完还原、只有之前任务留下的差异，以及单独成功的测试命令都不能证明本次修改。明确指定文件时还会核对目标。自然语言可能有歧义，净变化也无法证明实现正确，请给关键项目配置 `verify_command`。
+
+- CLI 与本机服务在计划获批后自动保存任务。中断后在同一工作区运行 `/checkpoints`，再用 `/restore 任务ID`。省略 ID 时选择最近一条。恢复会替换当前对话、选择和撤销记录。已完成的任务只加载记录，不调用模型。未完成任务先确认计划，跳过已完成的节点，保留依赖结果并重新验收。已经修改过文件的未完成节点会携带执行证据继续，后续写入重新确认。中断时尚未确认的副作用、被拒绝的操作和未完成的外部请求不会自动重放。
+- `/rollback 任务ID` 先校验所有相关文件，再列出路径请求确认。它覆盖同一请求各轮中原生文件工具的写入、创建、删除和移动，保留任务开始前的未提交内容及权限位。发现外部修改会中止。中途写入失败会尝试补偿。多文件操作无法保证断电原子性。Shell、Git、目录和远端操作不在范围内。`/undo` 仍按单次操作撤销，手动撤销后旧检查点可能与磁盘冲突。
+- 检查点按工作区保存在 `~/.deep-coder/checkpoints/`，包含明文对话、计划、工具证据和相关文件前后内容，请妥善保护。`/clear` 仅清空当前会话。任务结束后可按需删除本机对应检查点文件。`/save` 和 `/resume` 仍只处理对话。
+
+## 选择代码上下文
+
+```text
+/context add src/app.py:20-55
+/context add deep_coder/agent/task.py#Plan.get_ready_tasks
+/context add README.md
+/context list
+/context remove README.md
+/context clear
+```
+
+选区会按磁盘当前内容加入后续规划与执行请求，直到移除或清空。行号从 1 开始，包含结束行。支持 Python 函数、类和方法。最多 6 段，单文件不超过 256 KiB，每段最多约 3000 字符，合计最多 6500 字符。请确认片段适合发送给模型。
+
+常规规划使用 Repository Map。Python 通过 AST 提取定义、行号和导入关系，其他常见语言按声明提取名称。优先展示命中任务描述、关联导入和刚变更的文件。Git 仓库从已跟踪及未忽略文件中选取，跳过受保护路径和链接。会话内按文件状态增量解析，最多索引 1000 个文件、12 MiB 源码。首轮地图最多 1800 字符，同一查询再次规划时缩短未变化的条目，最多 900 字符。显式选区和模型主动读文件另计。
 
 ## 执行边界
 
 - 模型会收到目录概况、Git 状态、近期提交、CODER.md、记忆和工具结果。请在可信仓库使用，先检查敏感内容。原生文件工具将路径限制在启动目录，排除常见密钥文件和配置目录。该过滤不覆盖全部秘密，也不限制 Git 差异、用户提供的文本或 Shell 内部行为。
 - 文件和命令等修改操作串行分派。Shell 按当前系统用户权限执行，可访问工作区以外的资源和网络。审批和路径校验无法替代操作系统沙箱。处理不可信代码时请使用独立容器或虚拟机。
-- `/undo` 记录成功的普通 UTF-8 文件工具操作，检测到外部变动时拒绝覆盖。Shell、Git、目录和外部进程造成的变化不在撤销范围内。会话存档只保留对话，无法恢复执行中的任务和撤销栈。
+- `/undo` 记录成功的普通 UTF-8 文件工具操作，检测到外部变动时拒绝覆盖。Shell、Git、目录和外部进程造成的变化不在撤销范围内。任务级恢复使用 `/restore`。
 - 依赖图会检查重复 ID、缺失依赖和环。就绪任务按空闲槽位启动。失败且尚未尝试修改的任务可重试一次。上游失败会阻断下游，拒绝的操作不自动重放。单次 Worker 超时包含工具和审批等待。验收失败可请求新计划，默认最多三轮。
 
 ## 开发与评测
@@ -197,6 +233,27 @@ python benchmarks/compare.py --live --variants auto parallel flash --repeat 1 --
 
 `--variants` 可选择 `auto` 自适应、`parallel` 原默认策略（Pro 规划与复核、Flash 执行，最多五个 Worker）、`mixed` 混合单 Worker、`flash` 全 Flash 单 Worker 和 `pro` 全 Pro 单 Worker。省略时运行全部五组。固定对照组不开启本地快速计划和自动升级。示例调用共 9 次试验，`--budget` 是单次试验软预算，已经发出的请求可能超出阈值。
 
-每轮包含单文件修复、跨文件重命名、独立多文件修改。使用临时目录与文件工具，检查预期文件集合和 Python 语法树，不执行生成的代码。输出错误数、通过率、已通过但未报告完成次数、误报完成次数、P50/P95 和包含失败费用的每成功任务成本。`passed` 表示文件集合和语法树正确，`reported` 表示 Agent 报告完成，`completed` 同时满足两项。`cny_per_completed` 将该策略所有试验的总费用除以 `completed`，分母为零时返回 `null`。每次试验的 `route` 记录各阶段的模型。默认回放只验证软件流程。三个受控样例不足以推断真实项目的成功率或成本优势。
+默认 `smoke` 组每轮包含单文件修复、跨文件重命名、独立多文件修改。使用临时目录与文件工具，检查预期文件集合和 Python 语法树，不执行生成的代码。输出错误数、通过率、已通过但未报告完成次数、误报完成次数、P50/P95 和包含失败费用的每成功任务成本。`passed` 表示文件集合和语法树正确，`reported` 表示 Agent 报告完成，`completed` 同时满足两项。`cny_per_completed` 将该策略所有试验的总费用除以 `completed`，分母为零时返回 `null`。每次试验的 `route` 记录各阶段的模型。默认回放只验证软件流程。三个受控样例不足以推断真实项目的成功率或成本优势。
+
+### 真实代码回归评测
+
+[查看 0.2.1 两轮付费对照与逐题数据](https://github.com/xsank/deep-coder/blob/main/benchmarks/RESULTS-0.2.1.md)。两轮各 36 次试验。Auto 的外部测试通过数均为 9/12，完整交付由 6/12 增至 7/12，每完成一题估算费用由 ¥0.1241 降至 ¥0.0694。本轮全 Flash 和混合并行均完成 6/12。每种策略每轮仅跑一次，结果受模型输出和缓存影响。
+
+`--suite real` 包含 12 项基于[本项目 0.1.0 源码](https://github.com/xsank/deep-coder/tree/125f17acbe1fcb345e435d00c28166c1dac22182)的修复与功能任务，涉及依赖图、重试、模型别名、记忆解析、分步撤销、换行符、目录遍历和跨模块修改。每题都会先确认初始代码失败、参考修复通过。模型仅能看到题目和初始模块，使用读取、编辑和写入工具。验收在 Agent 之外执行行为断言，允许不同实现。
+
+```bash
+# 本地回放，仅执行仓库自带的初始代码和参考实现
+python benchmarks/compare.py --suite real > real-replay.json
+
+# 使用已有 python:3.11-slim 镜像核验容器环境，不调用模型
+python benchmarks/compare.py --suite real --docker --variants auto > real-docker.json
+
+# 付费对照，36 次试验，每次软预算 0.08 元
+python benchmarks/compare.py --suite real --live --variants auto flash parallel --jobs 6 --budget 0.08 > real-live.json
+```
+
+实测需本机 Docker 和预先准备好的 `python:3.11-slim` 镜像。评测不会拉取镜像。每次在禁网、非特权、只读根文件系统、限制内存与进程数的临时容器中执行，不挂载宿主目录。无容器时不会在宿主机执行模型生成的代码。`--jobs` 控制同时运行的独立试验数，默认为 1，与单次试验内 Worker 并发独立。并发、缓存命中和计费时段均可能影响数据。
+
+对比 `pass_rate`（行为测试通过率）、`completion_rate`（通过且报告完成的比例）、`false_complete` 和 `cny_per_completed`。离线回放固定使用参考答案，费用字段为 `null`。样本来自单一项目，重复试验可用 `--repeat`，不要将一次实测泛化到其他仓库。
 
 [版本说明](https://github.com/xsank/deep-coder/blob/main/CHANGELOG.md) · [AGPL-3.0](https://github.com/xsank/deep-coder/blob/main/LICENSE)

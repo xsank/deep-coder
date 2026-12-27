@@ -32,6 +32,8 @@ class Task:
     denied: bool = False
     mutated: bool = False
     remote_requested: bool = False
+    pending_effect: str = ""
+    resumed: bool = False
     # Runtime only. No scope or evidence is accepted from a model-generated plan.
     allowed_tools: frozenset[str] | None = None
     file_target: str = ""

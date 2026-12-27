@@ -11,9 +11,10 @@ from typing import Any
 
 from aiohttp import web
 
+from deep_coder.agent.checkpoints import COMMANDS
 from deep_coder.agent.orchestrator import Orchestrator
 from deep_coder.agent.routing import mode_command
-from deep_coder.client import DeepSeekClient
+from deep_coder.client import BudgetExceeded, DeepSeekClient
 from deep_coder.config import Config
 from deep_coder.tool_commands import REMOTE_COMMANDS, run_remote_command
 from deep_coder.tools.base import create_default_registry
@@ -37,7 +38,7 @@ class DeepCoderServer:
         self._client = DeepSeekClient(config)
         self._app.on_cleanup.append(self._close_client)
         self._registry = create_default_registry()
-        self._orchestrator = Orchestrator(self._client, config, self._registry)
+        self._orchestrator = Orchestrator(self._client, config, self._registry, persist=True)
         self._orchestrator.set_cwd(os.getcwd())
         self._current_task: asyncio.Task[Any] | None = None
         self._approval_futures: dict[str, asyncio.Future[bool]] = {}
@@ -136,6 +137,11 @@ class DeepCoderServer:
                 "flash_tokens": usage.flash_prompt_tokens + usage.flash_completion_tokens,
                 "cost": round(usage.total_cost, 6),
                 "currency": "CNY",
+                **(
+                    {"budget": usage.budget_cny, "remaining": round(usage.remaining, 6)}
+                    if self.config.agent.budget_cny
+                    else {}
+                ),
             },
         )
 
@@ -161,7 +167,9 @@ class DeepCoderServer:
         finally:
             self._approval_futures.pop(req_id, None)
 
-    async def _handle_chat(self, ws: web.WebSocketResponse, message: str) -> None:
+    async def _handle_chat(
+        self, ws: web.WebSocketResponse, message: str, *, command: bool = False
+    ) -> None:
         if not message.strip():
             await self._send(ws, {"type": "error", "message": "Empty message"})
             return
@@ -205,17 +213,31 @@ class DeepCoderServer:
 
         self._orchestrator.on_event = on_event
         try:
+            if command:
+                cmd, *args = message.strip().split(maxsplit=1)
+                result = await self._orchestrator.workspace_command(
+                    cmd.lower(), args[0] if args else "", on_token
+                )
+                if cmd.lower() == "/restore":
+                    await self._send_usage(ws, self._orchestrator.route_summary())
+                await self._send(ws, {"type": "done", "content": result, "plain": True})
+                return
             result = await self._orchestrator.process(message, on_token=on_token)
             await self._send_usage(ws, self._orchestrator.route_summary())
             if self._orchestrator.last_status == "rejected":
                 result = "计划已拒绝或审批已超时，未执行。"
             await self._send(ws, {"type": "done", "content": result})
+        except BudgetExceeded as exc:
+            await self._send_usage(ws, self._orchestrator.route_summary())
+            await self._send(ws, {"type": "error", "message": str(exc)})
         except Exception as exc:
             await self._send(ws, {"type": "error", "message": str(exc)})
 
     async def _handle_command(self, ws: web.WebSocketResponse, command: str) -> None:
         parts = command.strip().split(maxsplit=1)
-        if parts and parts[0].lower() in REMOTE_COMMANDS:
+        if parts and parts[0].lower() in COMMANDS:
+            await self._handle_chat(ws, command, command=True)
+        elif parts and parts[0].lower() in REMOTE_COMMANDS:
             result = await run_remote_command(
                 self._registry,
                 parts[0].lower(),

@@ -97,7 +97,8 @@ class Route:
         task.requires_change = self.shortcut == "edit"
 
     def retry_role(self) -> ModelRole:
-        return PRO if self.mode == "auto" else self.executor
+        # A transient tool or network failure is not evidence of model incapacity.
+        return self.executor
 
 
 def requires_pro(text: str) -> bool:
@@ -107,10 +108,9 @@ def requires_pro(text: str) -> bool:
 def needs_pro_review(plan: Plan) -> bool:
     return (
         len(plan.tasks) >= 5
-        or requires_pro(plan.description)
+        or _RISK.search(plan.description) is not None
         or any(
-            t.retry_count
-            or requires_pro(t.description)
+            _RISK.search(t.description)
             or _SENSITIVE_TOOLS.intersection(t.used_tools)
             or _SENSITIVE_TOOLS.intersection(t.tools_needed)
             or any(e.startswith("exec_shell ") and _RISK.search(e) for e in t.evidence)

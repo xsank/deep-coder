@@ -86,6 +86,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       <span id="status-text">未连接</span>
       <span id="cost-text"></span>
     </div>
+    <div id="tools">
+      <button data-command="/context list" title="右键编辑器或资源管理器添加代码">已选代码</button>
+      <button data-command="/checkpoints">任务记录</button>
+      <button data-command="/restore" title="恢复最近一次任务">恢复</button>
+      <button data-command="/rollback" title="确认后回滚最近任务的文件修改">回滚</button>
+    </div>
     <div id="input-area">
       <textarea id="input" placeholder="描述任务，Shift + Enter 换行" rows="2"></textarea>
       <div id="input-actions">

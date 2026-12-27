@@ -22,6 +22,7 @@ jobs:
       - run: python scripts/check_version.py
       - run: make lint coverage
       - run: python benchmarks/compare.py
+      - run: python benchmarks/compare.py --suite real --variants auto
       - run: python scripts/smoke_cli.py
 
   extension:

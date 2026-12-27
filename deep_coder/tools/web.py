@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -29,10 +30,9 @@ async def request(
     model: ModelConfig | None, usage: UsageStats | None, route: str, **payload: Any
 ) -> dict:
     base, headers = credentials(model)
-    if usage:
-        usage.check_budget(WEB_REQUEST_CNY)
-    async with httpx.AsyncClient(timeout=35, follow_redirects=False) as client:
-        response = await client.post(f"{base}/v1/tools/{route}", headers=headers, json=payload)
+    with usage.hold(WEB_REQUEST_CNY) if usage else nullcontext():
+        async with httpx.AsyncClient(timeout=35, follow_redirects=False) as client:
+            response = await client.post(f"{base}/v1/tools/{route}", headers=headers, json=payload)
     return response_data(response)
 
 

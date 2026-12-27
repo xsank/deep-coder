@@ -1,4 +1,4 @@
-.PHONY: clean lint test coverage coverage-badge benchmark check wheel pyinstaller vscode release all
+.PHONY: clean lint test coverage coverage-badge benchmark benchmark-real check wheel pyinstaller vscode release all
 
 clean:
 	rm -rf build/ dist/ *.egg-info coverage.xml htmlcov/ plugins/vscode/dist/
@@ -18,10 +18,14 @@ coverage-badge: coverage
 benchmark:
 	python benchmarks/compare.py
 
+benchmark-real:
+	python benchmarks/compare.py --suite real
+
 check: lint test
 	if [ "$$(uname -s)" = Linux ]; then python scripts/smoke_cli.py; fi
 	python scripts/check_version.py
 	python benchmarks/compare.py > /dev/null
+	python benchmarks/compare.py --suite real --variants auto > /dev/null
 
 wheel:
 	python -m build

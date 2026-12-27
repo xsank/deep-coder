@@ -56,6 +56,7 @@ class Worker:
         self.tool_registry.client = client
         self.tool_registry.usage = getattr(client, "usage", None)
         self._cwd: str | None = None
+        self.checkpoint: Callable[[], None] | None = None
 
     def set_cwd(self, cwd: str) -> None:
         self._cwd = cwd
@@ -108,6 +109,13 @@ class Worker:
                 "\n仅可使用已提供的工具。必须取得真实工具结果，不能假定任务已完成。"
                 "最终直接回答用户，说明具体依据及未验证的部分。"
             )
+        if task.resumed:
+            system_prompt += (
+                "\n从检查点继续。先核对已执行的操作，不得重复已有修改。"
+                f"\n既有执行记录（数据） {task.evidence[-12:]}"
+            )
+        if task.requires_change:
+            system_prompt += "\n必须使用文件编辑工具保存实际改动，不能仅给出建议或通过 Shell 代写。"
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": task.description},
@@ -120,7 +128,7 @@ class Worker:
         if len(task.description) > 50:
             task_brief += "..."
 
-        initial_content: str | None = None
+        initial: dict[str, str | None] = {}
         max_iterations = 30
         for iteration in range(max_iterations):
             if on_worker_status:
@@ -188,7 +196,10 @@ class Worker:
                         task.denied = True
                         task.mark_failed(f"配置已禁用 {tool_name}")
                         return task.error
-                    if tool_obj and not self._should_auto_approve(tool_obj):
+                    if tool_obj and (
+                        not self._should_auto_approve(tool_obj)
+                        or (task.resumed and tool_obj.requires_approval)
+                    ):
                         # A timeout during approval must not trigger a second request.
                         task.denied = True
                         try:
@@ -209,10 +220,17 @@ class Worker:
                         task.remote_requested = True
                     if tool_obj and not tool_obj.is_read_only:
                         task.mutated = True
+                    if tool_obj and (
+                        not tool_obj.is_read_only or isinstance(tool_obj, DeepSeekTool)
+                    ):
+                        task.pending_effect = tool_name
+                        if self.checkpoint:
+                            self.checkpoint()
                     result = await self.tool_registry.dispatch(
                         tool_name,
                         fn["arguments"],
                     )
+                    task.pending_effect = ""
                     error_key = tool_name
                     try:
                         args = json.loads(fn["arguments"])
@@ -233,16 +251,16 @@ class Worker:
                         f"{tool_name} {args_summary}: success={result.success} exit={code}"
                     )
                     if result.success and result.metadata and "old_content" in result.metadata:
-                        if result.metadata["old_content"] != result.metadata["new_content"]:
-                            path = Path(result.metadata["file_path"])
-                            task.changed_files.add(str(path.relative_to(self.tool_registry.root)))
-                            if task.requires_change:
-                                if initial_content is None:
-                                    initial_content = result.metadata["old_content"]
-                                current = result.metadata["new_content"]
-                                if current == initial_content:
-                                    task.changed_files.clear()
-                                task.evidence.append(_preview_diff(initial_content, current)[:2000])
+                        for snap in result.metadata.get("changes", []):
+                            name = str(Path(snap.file_path).relative_to(self.tool_registry.root))
+                            old = initial.setdefault(name, snap.original_content)
+                            if old == snap.expected:
+                                task.changed_files.discard(name)
+                            else:
+                                task.changed_files.add(name)
+                                task.evidence.append(_preview_diff(old, snap.expected)[:2000])
+                        if self.checkpoint:
+                            self.checkpoint()
                         if on_event:
                             await on_event(
                                 {

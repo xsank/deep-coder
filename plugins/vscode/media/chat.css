@@ -310,3 +310,15 @@ body {
 }
 
 .approval .args { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+
+.graph { margin-top: 8px; font-family: var(--vscode-font-family); font-size: inherit; }
+.graph .stage { margin: 8px 0 3px; color: var(--vscode-descriptionForeground); }
+.graph .layer { display: grid; gap: 5px; grid-template-columns: repeat(auto-fit, minmax(min(140px,100%),1fr)); }
+.graph .task-item { padding: 6px; border: 1px solid var(--vscode-panel-border); border-radius: 5px; }
+.graph .task-item:focus { outline: 1px solid var(--vscode-focusBorder); }
+.graph .running { border-color: var(--vscode-progressBar-background); }
+.graph .failed { border-color: var(--vscode-errorForeground); }
+.graph .desc { margin: 3px 0; color: var(--vscode-foreground); }
+.edges button, #tools button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); padding: 2px 5px; margin: 2px; border: 0; cursor: pointer; border-radius: 3px; }
+.edges button:hover, #tools button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+#tools { padding: 3px 8px; }

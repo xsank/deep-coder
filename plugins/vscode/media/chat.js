@@ -30,6 +30,14 @@
     showPlanning("等待响应…");
   }
 
+  for (const button of document.querySelectorAll("[data-command]")) {
+    button.addEventListener("click", () => {
+      if (streaming) return;
+      vscode.postMessage({type: "command", command: button.dataset.command});
+      setStreaming(true);
+    });
+  }
+
   sendBtn.addEventListener("click", sendMessage);
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -45,7 +53,7 @@
   function setStreaming(v) {
     streaming = v;
     if (!v) {
-      document.querySelectorAll(".approval button").forEach(button => button.disabled = true);
+      document.querySelectorAll(".approval .actions button").forEach(button => button.disabled = true);
     }
     sendBtn.style.display = v ? "none" : "";
     cancelBtn.style.display = v ? "" : "none";
@@ -117,9 +125,8 @@
         break;
 
       case "plan_approval":
-        showApproval(msg.id, "执行计划", [msg.route, msg.description, ...msg.tasks.map(t =>
-          t.id + " · " + t.desc + (t.deps?.length ? "（依赖 " + t.deps.join(", ") + "）" : "")
-        )].filter(Boolean).join("\n"), true);
+        showApproval(msg.id, "执行计划", [msg.route, msg.description].filter(Boolean).join("\n"),
+          true, msg.tasks);
         break;
       case "busy":
         appendError(msg.message);
@@ -133,7 +140,12 @@
         break;
 
       case "cost":
-        costText.textContent = `估算 ¥${msg.cost.toFixed(6)}`;
+        costText.textContent = "估算 ¥" + msg.cost.toFixed(6);
+        costText.title = "";
+        if (msg.budget > 0 && Number.isFinite(msg.remaining)) {
+          costText.textContent += " · 可用 ¥" + msg.remaining.toFixed(4);
+          costText.title = "会话软预算 ¥" + msg.budget.toFixed(6);
+        }
         break;
 
       case "done":
@@ -190,7 +202,7 @@
       messagesEl.appendChild(taskProgressEl);
     }
 
-    let taskEl = Array.from(taskProgressEl.children).find(el => el.dataset.task === taskId);
+    let taskEl = Array.from(taskProgressEl.querySelectorAll(".task-item")).find(el => el.dataset.task === taskId);
     if (!taskEl) {
       taskEl = document.createElement("div");
       taskEl.className = "task-item pending";
@@ -202,11 +214,71 @@
     const icons = { running: "⟳", completed: "✓", failed: "✗", pending: "○" };
     taskEl.className = `task-item ${status}`;
     taskEl.querySelector(".icon").textContent = icons[status] || "○";
-    taskEl.querySelector(".detail").textContent = detail || status;
+    const labels = {pending:"待执行", running:"执行中", completed:"已完成", failed:"失败"};
+    taskEl.querySelector(".detail").textContent = detail === "Blocked by failed dependency"
+      ? "依赖失败，已阻塞" : (!detail || detail === "done" ? labels[status] || status : detail);
+    const summary = taskProgressEl.querySelector(".graph-summary");
+    if (summary) {
+      const count = taskProgressEl.querySelectorAll(".completed").length;
+      const total = taskProgressEl.querySelectorAll(".task-item").length;
+      summary.textContent = "任务依赖 · 已完成 " + count + "/" + total;
+    }
     scrollToBottom();
   }
 
-  function showApproval(id, tool, args, plan = false) {
+  function buildGraph(tasks, parent) {
+    taskProgressEl = document.createElement("div");
+    taskProgressEl.className = "task-progress graph";
+    parent.appendChild(taskProgressEl);
+    const summary = document.createElement("strong");
+    summary.className = "graph-summary";
+    summary.setAttribute("aria-live", "polite");
+    taskProgressEl.appendChild(summary);
+    const remaining = new Map(tasks.map(t => [t.id, t]));
+    let level = 0;
+    while (remaining.size) {
+      const pending = Array.from(remaining.values());
+      const ready = pending.filter(t => !(t.deps || []).some(id => remaining.has(id)));
+      const group = ready.length ? ready : pending;
+      const heading = document.createElement("div");
+      heading.className = "stage";
+      heading.textContent = (level ? "↓ " : "") + "第 " + (++level) + " 层" +
+        (group.length > 1 ? " · 可并行" : "");
+      taskProgressEl.appendChild(heading);
+      const layer = document.createElement("div");
+      layer.className = "layer";
+      taskProgressEl.appendChild(layer);
+      for (const task of group) {
+        remaining.delete(task.id);
+        const card = document.createElement("div");
+        card.dataset.task = task.id;
+        card.className = "task-item";
+        card.innerHTML = '<span class="icon"></span><strong class="task-id"></strong>' +
+          '<span class="detail"></span><div class="desc"></div><div class="edges"></div>';
+        card.querySelector(".task-id").textContent = task.id;
+        card.querySelector(".desc").textContent = task.desc;
+        for (const id of task.deps || []) {
+          const edge = document.createElement("button");
+          edge.textContent = "↑ 依赖 " + id;
+          edge.addEventListener("click", () => {
+            const graph = card.closest(".graph");
+            const target = Array.from(graph.querySelectorAll(".task-item"))
+              .find(el => el.dataset.task === id);
+            if (target) {
+              target.tabIndex = -1;
+              target.focus();
+              target.scrollIntoView?.({block:"nearest"});
+            }
+          });
+          card.querySelector(".edges").appendChild(edge);
+        }
+        layer.appendChild(card);
+        updateTaskProgress(task.id, task.status || "pending", "");
+      }
+    }
+  }
+
+  function showApproval(id, tool, args, plan = false, tasks = []) {
     setStreaming(true);
     planningEl?.remove();
     planningEl = null;
@@ -219,6 +291,7 @@
       try { text = JSON.stringify(JSON.parse(args), null, 2); } catch {}
     }
     el.querySelector(".args").textContent = text;
+    if (plan) buildGraph(tasks, el.querySelector(".args"));
     const actions = el.querySelector(".actions");
     for (const approved of [true, false]) {
       const button = document.createElement("button");

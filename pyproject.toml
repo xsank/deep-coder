@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deep-coder-cli"
-version = "0.2.0"
+version = "0.2.1"
 description = "Chinese-first coding agent powered by DeepSeek"
 readme = "README.md"
 license = {text = "AGPL-3.0"}
@@ -58,7 +58,7 @@ deep-coder = "deep_coder.cli:main"
 Homepage = "https://github.com/xsank/deep-coder"
 Repository = "https://github.com/xsank/deep-coder"
 Changelog = "https://github.com/xsank/deep-coder/blob/main/CHANGELOG.md"
-Download = "https://github.com/xsank/deep-coder/releases/tag/v0.2.0"
+Download = "https://github.com/xsank/deep-coder/releases/tag/v0.2.1"
 
 [tool.setuptools.packages.find]
 include = ["deep_coder*"]

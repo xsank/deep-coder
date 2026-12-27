@@ -19,9 +19,10 @@ from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 
+from deep_coder.agent.checkpoints import COMMANDS
 from deep_coder.agent.orchestrator import Orchestrator
 from deep_coder.agent.routing import mode_command
-from deep_coder.client import DeepSeekClient
+from deep_coder.client import BudgetExceeded, DeepSeekClient
 from deep_coder.config import GLOBAL_CONFIG_DIR, HISTORY_FILE, Config, RoutingMode
 from deep_coder.display import (
     StatusPanel,
@@ -68,6 +69,10 @@ class SlashCompleter(Completer):
         ("/cost", "查看用量和费用"),
         ("/compact", "压缩历史对话"),
         ("/diff", "查看文件改动"),
+        ("/context", "选择文件或行范围"),
+        ("/checkpoints", "列出工作区任务检查点"),
+        ("/restore", "恢复任务 [ID]"),
+        ("/rollback", "回滚任务文件变更 [ID]"),
         ("/undo", "撤销上次文件修改"),
         ("/init", "生成项目说明"),
         ("/save", "保存会话"),
@@ -116,6 +121,21 @@ class CommandHandler:
         parts = command.strip().split(maxsplit=1)
         cmd = parts[0].lower()
         arg = parts[1] if len(parts) > 1 else ""
+
+        if cmd in COMMANDS:
+
+            async def emit(token: str) -> None:
+                console.print(token, markup=False, highlight=False)
+
+            try:
+                result = await self.orchestrator.workspace_command(cmd, arg, emit)
+                if result:
+                    await emit(result)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                print_warning("已中断，请通过 /checkpoints 查看任务记录。")
+            except Exception as exc:
+                print_error(str(exc))
+            return False
 
         if cmd in REMOTE_COMMANDS:
             try:
@@ -471,7 +491,7 @@ async def _run_repl(config: Config) -> None:
 
 async def _prompt_loop(config: Config, client: DeepSeekClient) -> None:
     tool_registry = create_default_registry()
-    orchestrator = Orchestrator(client, config, tool_registry)
+    orchestrator = Orchestrator(client, config, tool_registry, persist=True)
     orchestrator.set_cwd(os.getcwd())
     orchestrator.set_approve_handler(_ask_approval)
     orchestrator.set_plan_approval_handler(_ask_plan_approval)
@@ -561,6 +581,11 @@ async def _prompt_loop(config: Config, client: DeepSeekClient) -> None:
             printer.finish()
             print_warning("\nInterrupted.")
             last_interrupt = time.time()
+        except BudgetExceeded as exc:
+            printer.finish()
+            status_panel.refresh(force=True)
+            console.print(str(exc), markup=False)
+            console.print(client.usage.summary(), markup=False)
         except Exception as e:
             printer.finish()
             print_error(f"请求失败，{e}")

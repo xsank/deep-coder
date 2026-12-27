@@ -1,5 +1,20 @@
 # 更新日志
 
+## 0.2.1
+
+2026-12-27
+
+- Auto 的常规重试、格式修复和首次补做保留 Flash。敏感操作维持加强复核，重复补做按剩余额度决定是否升级。
+- 开启 `budget_cny` 后，按轮预留复核费用，并发请求共享余额，动态限制输出。`/cost` 显示可用额度，预算不足时保留已获批任务的检查点。
+- 常规修改计划按本次请求的净变化验收。只读、空写、还原和沿用旧差异会被拦截。
+- 新增工作区任务检查点、跨进程恢复及带冲突预检的多文件回滚。详见 `/checkpoints`、`/restore` 和 `/rollback`。检查点会在用户目录保存明文文件快照和对话。
+- 新增 Python AST 仓库地图、增量索引和 `/context` 文件、行范围与符号选择。VS Code 可展示依赖层级并跳转到前置任务。
+- 新增 12 项真实代码行为评测，支持隔离验收与按策略统计成功率和每次成功成本。
+
+升级前请关闭旧服务。从 [GitHub Release](https://github.com/xsank/deep-coder/releases/tag/v0.2.1) 下载独立程序或安装 [CLI wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.1/deep_coder_cli-0.2.1-py3-none-any.whl)。使用 VS Code 时请同步升级[插件](https://github.com/xsank/deep-coder/releases/download/v0.2.1/deep-coder-0.2.1.vsix)，然后重载窗口。
+
+[安装说明](https://github.com/xsank/deep-coder/blob/v0.2.1/README.md) · [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.1/SHA256SUMS) · [实测报告](https://github.com/xsank/deep-coder/blob/v0.2.1/benchmarks/RESULTS-0.2.1.md) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.2.0...v0.2.1)
+
 ## 0.2.0
 
 2026-12-27

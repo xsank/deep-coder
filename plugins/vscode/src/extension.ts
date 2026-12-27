@@ -70,6 +70,32 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  context.subscriptions.push(
+    vscode.commands.registerCommand("deep-coder.addContext", async (resource?: vscode.Uri) => {
+      const editor = vscode.window.activeTextEditor;
+      const uri = resource || editor?.document.uri;
+      const root = vscode.workspace.workspaceFolders?.[0];
+      if (!uri || uri.scheme !== "file" || !root ||
+          vscode.workspace.getWorkspaceFolder(uri)?.uri.toString() !== root.uri.toString()) {
+        vscode.window.showWarningMessage("请选择当前工作区的普通文件。");
+        return;
+      }
+      const doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri.toString());
+      if (doc?.isDirty) {
+        vscode.window.showWarningMessage("请先保存更改，上下文从磁盘读取。");
+        return;
+      }
+      let spec = vscode.workspace.asRelativePath(uri, false);
+      if (editor && editor.document.uri.toString() === uri.toString() && !editor.selection.isEmpty) {
+        const {start, end} = editor.selection;
+        const last = end.character === 0 ? end.line : end.line + 1;
+        spec += ":" + (start.line + 1) + "-" + last;
+      }
+      await vscode.commands.executeCommand("deep-coder.chat.focus");
+      client.sendCommand("/context add " + spec);
+    })
+  );
+
   if (autoStart) {
     startServer(config);
   } else if (process.env.DEEP_CODER_SERVER_TOKEN) {

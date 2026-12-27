@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
+from contextlib import aclosing, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Iterator, Optional
 
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
@@ -57,6 +59,10 @@ def cache_hits(usage: Any) -> int:
     return value if isinstance(value, int) else 0
 
 
+class BudgetExceeded(RuntimeError):
+    """A local budget decision, never a reason to retry with a larger model."""
+
+
 @dataclass
 class UsageStats:
     """Tracks cumulative token usage and cost across API calls."""
@@ -84,6 +90,10 @@ class UsageStats:
     pending_file_cleanup: int = 0
     budget_cny: float = 0.0
     off_peak_dates: tuple[str, ...] = ()
+
+    review_reserve: float = field(default=0.0, init=False)
+    _holds: dict[object, float] = field(default_factory=dict, init=False, repr=False)
+    _released: asyncio.Event = field(default_factory=asyncio.Event, init=False, repr=False)
 
     def record(
         self,
@@ -153,15 +163,90 @@ class UsageStats:
             + (self.ocr_pages + self.document_pages) * DOCUMENT_PAGE_CNY
         )
 
+    @property
+    def remaining(self) -> float:
+        if not self.budget_cny:
+            return float("inf")
+        if self.unpriced_requests:
+            return 0.0
+        unknown = self.unknown_page_files * 1000 * DOCUMENT_PAGE_CNY
+        return max(
+            0.0,
+            self.budget_cny
+            - self.total_cost
+            - unknown
+            - self.review_reserve
+            - sum(self._holds.values()),
+        )
+
     def check_budget(self, expected: float = 0) -> None:
-        # Files API omits page_count. Reserve the service maximum for uncountable files.
-        used = self.total_cost + self.unknown_page_files * 1000 * DOCUMENT_PAGE_CNY
-        if self.budget_cny and (
-            used >= self.budget_cny or used + expected > self.budget_cny or self.unpriced_requests
-        ):
-            raise RuntimeError("会话达到预算预警线或含未知价格，已停止发起新请求。")
+        if self.budget_cny and (not self.remaining or expected > self.remaining + 1e-12):
+            detail = f"（含复核预留 ¥{self.review_reserve:.6f}）" if self.review_reserve else ""
+            raise BudgetExceeded(f"会话可用预算不足或含未知价格{detail}，已停止发起新请求。")
+
+    @contextmanager
+    def protect_review(self, amount: float) -> Iterator[None]:
+        """Keep a single review allowance across all concurrent tasks in a round."""
+        if not self.budget_cny or not amount:
+            yield
+            return
+        previous = self.review_reserve
+        self.check_budget(max(0.0, amount - previous))
+        self.review_reserve = max(previous, amount)
+        try:
+            yield
+        finally:
+            self.review_reserve = previous
+
+    @contextmanager
+    def hold(self, expected: float) -> Iterator[None]:
+        """Reserve before the first await. Release on success, failure and cancellation."""
+        if not self.budget_cny:
+            yield
+            return
+        self.check_budget(expected)
+        key = object()
+        self._holds[key] = expected
+        try:
+            yield
+        finally:
+            self._holds.pop(key, None)
+            self._released.set()
+            self._released = asyncio.Event()
+
+    @asynccontextmanager
+    async def completion_limit(self, model: str, inputs: Any, maximum: int) -> AsyncIterator[int]:
+        """Bound output by the remaining funds, assuming a prompt cache miss."""
+        if not self.budget_cny:
+            yield maximum
+            return
+        if model not in COST_PER_MILLION:
+            raise BudgetExceeded("预算已启用，无法估算此模型的费用。")
+        tokens = estimate(inputs)
+        while True:
+            now = datetime.now(BEIJING)
+            prompt = self.estimated_cost(model, tokens, 0, at=now)
+            unit = self.estimated_cost(model, 0, 1, at=now)
+            affordable = int((self.remaining - prompt) / unit)
+            if self._holds and affordable < min(2048, maximum):
+                # An outstanding request can return most of its unused output allowance.
+                await self._released.wait()
+                continue
+            if affordable < min(256, maximum):
+                raise BudgetExceeded("预算不足以支付本次输入和最小输出，已停止发起新请求。")
+            limit = min(maximum, affordable)
+            with self.hold(prompt + limit * unit):
+                yield limit
+            return
 
     def summary(self) -> str:
+        budget = ""
+        if self.budget_cny:
+            budget = (
+                f"\n会话软预算 ¥{self.budget_cny:.6f} · 可用 ¥{self.remaining:.6f}"
+                f" · 复核预留 ¥{self.review_reserve:.6f}"
+                f" · 在途预估 ¥{sum(self._holds.values()):.6f}"
+            )
         return (
             f"Pro: {self.pro_prompt_tokens + self.pro_completion_tokens:,} tokens "
             f"¥{self.pro_cost:.6f} · Flash: "
@@ -173,7 +258,7 @@ class UsageStats:
             f"待确认云端清理 {self.pending_file_cleanup} 份\n"
             f"缓存命中 {self.cached_tokens:,} tokens · "
             f"估算用量 {self.estimated_requests} 次 · 未计价 {self.unpriced_requests} 次\n"
-            f"会话估算 ¥{self.total_cost:.6f}（以 DeepSeek 账单为准）"
+            f"会话估算 ¥{self.total_cost:.6f}（以 DeepSeek 账单为准）{budget}"
         )
 
     @property
@@ -214,8 +299,24 @@ class DeepSeekClient:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
     ) -> Any:
-        self.usage.check_budget()
+        async with self._request(messages, model_role, tools, stream, temperature, max_tokens) as (
+            response,
+            _,
+        ):
+            return response
+
+    @asynccontextmanager
+    async def _request(
+        self,
+        messages: list[dict[str, Any]],
+        model_role: ModelRole,
+        tools: Optional[list[dict[str, Any]]],
+        stream: bool,
+        temperature: Optional[float],
+        max_tokens: Optional[int],
+    ) -> AsyncIterator[tuple[Any, bool]]:
         if not self.config.has_api_key:
+            self.usage.check_budget()
             raise RuntimeError("缺少 DeepSeek 密钥，请配置 DEEPSEEK_API_KEY 并重启服务。")
         model = self._get_model_id(model_role)
         kwargs: dict[str, Any] = {
@@ -227,15 +328,19 @@ class DeepSeekClient:
             ),
             "max_tokens": max_tokens or self.config.model.max_tokens,
         }
-        if self.usage.budget_cny and model not in COST_PER_MILLION:
-            raise RuntimeError("预算已启用，无法估算此模型的费用。")
         if stream:
             kwargs["stream_options"] = {"include_usage": True}
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
 
-        return await self._client.chat.completions.create(**kwargs)
+        async with self.usage.completion_limit(
+            model, [messages, tools], kwargs["max_tokens"]
+        ) as limit:
+            capped = limit < kwargs["max_tokens"]
+            kwargs["max_tokens"] = limit
+            response = await self._client.chat.completions.create(**kwargs)
+            yield response, capped
 
     async def chat_stream(
         self,
@@ -245,16 +350,19 @@ class DeepSeekClient:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
     ) -> AsyncIterator[ChatCompletionChunk]:
-        response = await self.chat(
-            messages=messages,
-            model_role=model_role,
-            tools=tools,
-            stream=True,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        async for chunk in response:
-            yield chunk
+        async with self._request(messages, model_role, tools, True, temperature, max_tokens) as (
+            response,
+            capped,
+        ):
+            clipped = False
+            async for chunk in response:
+                if capped and chunk.choices:
+                    clipped |= getattr(chunk.choices[0], "finish_reason", None) == "length"
+                yield chunk
+            # Read through the usage event before stopping. Do not retry or dispatch
+            # partial tool arguments when a budget-limited generation was truncated.
+            if clipped:
+                raise BudgetExceeded("模型输出达到预算允许的上限，未采纳截断的工具调用或验收报告。")
 
     async def chat_complete(
         self,
@@ -337,61 +445,69 @@ class DeepSeekClient:
         stream_usage_prompt = 0
         stream_usage_completion = 0
 
-        async for chunk in self.chat_stream(messages, model_role, tools):
-            if hasattr(chunk, "usage") and chunk.usage:
-                hits = cache_hits(chunk.usage)
-                stream_usage_prompt = getattr(chunk.usage, "prompt_tokens", 0) or 0
-                stream_usage_completion = getattr(chunk.usage, "completion_tokens", 0) or 0
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
+        truncated = finished = False
+        try:
+            async with aclosing(self.chat_stream(messages, model_role, tools)) as stream:
+                async for chunk in stream:
+                    if hasattr(chunk, "usage") and chunk.usage:
+                        hits = cache_hits(chunk.usage)
+                        stream_usage_prompt = getattr(chunk.usage, "prompt_tokens", 0) or 0
+                        stream_usage_completion = getattr(chunk.usage, "completion_tokens", 0) or 0
+                    if not chunk.choices:
+                        continue
+                    truncated |= getattr(chunk.choices[0], "finish_reason", None) == "length"
+                    delta = chunk.choices[0].delta
 
-            reasoning_content = getattr(delta, "reasoning_content", None)
-            if reasoning_content:
-                reasoning_parts.append(reasoning_content)
-                if on_reasoning:
-                    await on_reasoning(reasoning_content)
+                    reasoning_content = getattr(delta, "reasoning_content", None)
+                    if reasoning_content:
+                        reasoning_parts.append(reasoning_content)
+                        if on_reasoning:
+                            await on_reasoning(reasoning_content)
 
-            if delta.content:
-                content_parts.append(delta.content)
-                if on_token:
-                    await on_token(delta.content)
+                    if delta.content:
+                        content_parts.append(delta.content)
+                        if on_token:
+                            await on_token(delta.content)
 
-            if delta.tool_calls:
-                for tc_delta in delta.tool_calls:
-                    idx = tc_delta.index
-                    if idx not in tool_calls_map:
-                        tool_calls_map[idx] = {
-                            "id": tc_delta.id or "",
-                            "type": "function",
-                            "function": {"name": "", "arguments": ""},
-                        }
-                    entry = tool_calls_map[idx]
-                    if tc_delta.id:
-                        entry["id"] = tc_delta.id
-                    if tc_delta.function:
-                        if tc_delta.function.name:
-                            entry["function"]["name"] = tc_delta.function.name
-                        if tc_delta.function.arguments:
-                            entry["function"]["arguments"] += tc_delta.function.arguments
+                    if delta.tool_calls:
+                        for tc_delta in delta.tool_calls:
+                            idx = tc_delta.index
+                            if idx not in tool_calls_map:
+                                tool_calls_map[idx] = {
+                                    "id": tc_delta.id or "",
+                                    "type": "function",
+                                    "function": {"name": "", "arguments": ""},
+                                }
+                            entry = tool_calls_map[idx]
+                            if tc_delta.id:
+                                entry["id"] = tc_delta.id
+                            if tc_delta.function:
+                                if tc_delta.function.name:
+                                    entry["function"]["name"] = tc_delta.function.name
+                                if tc_delta.function.arguments:
+                                    entry["function"]["arguments"] += tc_delta.function.arguments
 
-        if stream_usage_prompt or stream_usage_completion:
-            self.usage.record(
-                model_role,
-                stream_usage_prompt,
-                stream_usage_completion,
-                hits=hits,
-                model_id=self._get_model_id(model_role),
-            )
-        else:
-            self.usage.record(
-                model_role,
-                estimate([messages, tools]),
-                estimate(["".join(content_parts), "".join(reasoning_parts), tool_calls_map]),
-                estimated=True,
-                model_id=self._get_model_id(model_role),
-            )
+                finished = True
+        finally:
+            if stream_usage_prompt or stream_usage_completion:
+                self.usage.record(
+                    model_role,
+                    stream_usage_prompt,
+                    stream_usage_completion,
+                    hits=hits,
+                    model_id=self._get_model_id(model_role),
+                )
+            elif finished or content_parts or reasoning_parts or tool_calls_map:
+                self.usage.record(
+                    model_role,
+                    estimate([messages, tools]),
+                    estimate(["".join(content_parts), "".join(reasoning_parts), tool_calls_map]),
+                    estimated=True,
+                    model_id=self._get_model_id(model_role),
+                )
 
+        if truncated:
+            raise RuntimeError("模型输出达到长度限制，未执行不完整的工具调用或验收报告。")
         raw_content = "".join(content_parts) if content_parts else None
         result: dict[str, Any] = {
             "role": "assistant",

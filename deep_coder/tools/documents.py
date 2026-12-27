@@ -7,6 +7,7 @@ import io
 import mimetypes
 import os
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -133,16 +134,18 @@ class OCRTool(DeepSeekTool):
                 raise ValueError("max_chars 取值范围为 1 至 50000")
             path = Path(file_path)
             data, purpose = await asyncio.to_thread(_read, path, purpose, parse=False)
+            estimate = None
             if usage and usage.budget_cny:
                 estimate = await asyncio.to_thread(_estimate_pages, path.suffix.lower(), data)
-                usage.check_budget((estimate or 1000) * DOCUMENT_PAGE_CNY)
-            async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False) as http:
-                response = await http.post(
-                    f"{base}/v1/tools/ocr",
-                    headers=headers,
-                    data={"purpose": purpose},
-                    files=_part(path, data),
-                )
+            fee = (estimate or 1000) * DOCUMENT_PAGE_CNY
+            with usage.hold(fee) if usage else nullcontext():
+                async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False) as http:
+                    response = await http.post(
+                        f"{base}/v1/tools/ocr",
+                        headers=headers,
+                        data={"purpose": purpose},
+                        files=_part(path, data),
+                    )
             result = response_data(response)
             count, pages = result["page_count"], result["pages"]
             if type(count) is not int or not 1 <= count <= 1000:
@@ -219,19 +222,19 @@ class ParseDocumentTool(DeepSeekTool):
             pages = await asyncio.to_thread(_estimate_pages, path.suffix.lower(), data)
             if pages is not None and pages > 1000:
                 raise ValueError("请将文档拆分为不超过 1000 页的文件")
-            if usage:
-                usage.check_budget((pages if pages is not None else 1000) * DOCUMENT_PAGE_CNY)
+            fee = (pages if pages is not None else 1000) * DOCUMENT_PAGE_CNY
             async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False) as http:
-                response = await http.post(
-                    f"{base}/files",
-                    headers=headers,
-                    data={
-                        "purpose": purpose,
-                        "expires_after[anchor]": "created_at",
-                        "expires_after[seconds]": "3600",
-                    },
-                    files=_part(path, data),
-                )
+                with usage.hold(fee) if usage else nullcontext():
+                    response = await http.post(
+                        f"{base}/files",
+                        headers=headers,
+                        data={
+                            "purpose": purpose,
+                            "expires_after[anchor]": "created_at",
+                            "expires_after[seconds]": "3600",
+                        },
+                        files=_part(path, data),
+                    )
                 file_id = response_data(response)["id"]
                 if not isinstance(file_id, str) or not re.fullmatch(r"file-[\w-]{1,160}", file_id):
                     raise ValueError("无效的云端文件标识，无法立即清理，请检查 Files API")

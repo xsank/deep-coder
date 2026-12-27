@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import tempfile
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -85,6 +87,8 @@ class FileSnapshot:
     checked: bool = False
     group: int = 1
     mode: int | None = None
+    expected_mode: int | None = None
+    run_id: str = ""
 
     @classmethod
     def read(cls, path: Path) -> FileSnapshot:
@@ -111,33 +115,110 @@ class SnapshotTracker:
 
     def record(self, before: list[FileSnapshot]) -> None:
         for snap in before:
-            snap.expected = FileSnapshot.read(Path(snap.file_path)).original_content
+            after = FileSnapshot.read(Path(snap.file_path))
+            snap.expected, snap.expected_mode = after.original_content, after.mode
             snap.checked = True
             snap.group = len(before)
             self._modified_files.setdefault(snap.file_path, snap.original_content)
         self._snapshots.extend(before)
 
-    def undo_last(self) -> Optional[str]:
-        if not self._snapshots:
-            return None
-        group = self._snapshots[-self._snapshots[-1].group :]
-        for snap in group:
+    def mark(self) -> int:
+        return len(self._snapshots)
+
+    def since(self, mark: int) -> list[FileSnapshot]:
+        return self._snapshots[mark:]
+
+    def attach(self, records: list[FileSnapshot]) -> int:
+        """Import a checkpoint without adding its changes to another request."""
+        self.clear()
+        self._snapshots.extend(records)
+        for snap in records:
+            self._modified_files.setdefault(snap.file_path, snap.original_content)
+        return 0
+
+    def forget(self, run_id: str) -> None:
+        self.attach([s for s in self._snapshots if s.run_id != run_id])
+
+    @staticmethod
+    def preflight(records: list[FileSnapshot], root: Path | None = None) -> list[FileSnapshot]:
+        """Coalesce repeated writes only if every intermediate state matches."""
+        changes: dict[str, FileSnapshot] = {}
+        for snap in records:
+            previous = changes.get(snap.file_path)
+            if previous:
+                if (previous.expected, previous.expected_mode) != (
+                    snap.original_content,
+                    snap.mode,
+                ):
+                    raise ValueError(f"任务执行期间文件被外部修改，已停止操作。{snap.file_path}")
+                previous.expected = snap.expected
+                previous.expected_mode = snap.expected_mode
+            else:
+                changes[snap.file_path] = replace(snap)
+        for snap in changes.values():
             path = Path(snap.file_path)
+            if root and workspace_path(root, snap.file_path) != path:
+                raise ValueError("检查点路径无效")
             if (
                 path.resolve() != path
                 or path.is_symlink()
                 or (path.exists() and path.stat().st_nlink > 1)
-                or (snap.checked and FileSnapshot.read(path).original_content != snap.expected)
             ):
-                raise ValueError("文件在操作后已修改，已停止撤销，避免覆盖外部改动。")
-        for snap in group:
-            path = Path(snap.file_path)
-            if snap.original_content is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(snap.original_content.encode("utf-8"))
-                if snap.mode is not None:
-                    path.chmod(snap.mode)
+                raise ValueError(f"文件在操作后已修改，已停止撤销。{path}")
+            current = FileSnapshot.read(path)
+            if snap.checked and (current.original_content, current.mode) != (
+                snap.expected,
+                snap.expected_mode,
+            ):
+                raise ValueError(f"文件在操作后已修改，已停止操作，避免覆盖外部改动。{path}")
+        return list(changes.values())
+
+    @staticmethod
+    def _restore(path: Path, content: str | None, mode: int | None) -> None:
+        if content is None:
+            path.unlink(missing_ok=True)
+            return
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            tmp = Path(stream.name)
+            try:
+                stream.write(content.encode("utf-8"))
+                stream.close()
+                if mode is not None:
+                    tmp.chmod(mode & 0o7777)
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+    @classmethod
+    def rollback(cls, records: list[FileSnapshot], root: Path | None = None) -> None:
+        changes = cls.preflight(records, root)
+        applied: list[FileSnapshot] = []
+        try:
+            for snap in reversed(changes):
+                if snap.checked and (snap.original_content, snap.mode) == (
+                    snap.expected,
+                    snap.expected_mode,
+                ):
+                    continue
+                cls.preflight([snap], root)
+                cls._restore(Path(snap.file_path), snap.original_content, snap.mode)
+                applied.append(snap)
+        except Exception as exc:
+            errors = []
+            for snap in reversed(applied):
+                try:
+                    cls._restore(Path(snap.file_path), snap.expected, snap.expected_mode)
+                except OSError:
+                    errors.append(snap.file_path)
+            if errors:
+                raise OSError(f"回滚及补偿失败，请手动检查 {errors}") from exc
+            raise
+
+    def undo_last(self) -> Optional[str]:
+        if not self._snapshots:
+            return None
+        group = self._snapshots[-self._snapshots[-1].group :]
+        self.rollback(group)
         del self._snapshots[-len(group) :]
         for snap in group:
             if not any(prev.file_path == snap.file_path for prev in self._snapshots):
@@ -269,6 +350,7 @@ class ToolRegistry:
             snap = before[0]
             result.metadata = dict(
                 result.metadata or {},
+                changes=before,
                 file_path=snap.file_path,
                 old_content=snap.original_content,
                 new_content=snap.expected,

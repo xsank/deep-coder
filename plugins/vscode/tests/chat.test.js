@@ -86,3 +86,43 @@ test("routing mode stays a slash command, with the full route available on hover
   receive({type:"connection", status:"disconnected"});
   assert.equal(find("#status-text").title, "");
 });
+
+test("dependency layers handle out-of-order nodes, live status, restore and navigation", t => {
+  const {find, window, receive} = panel(t);
+  receive({type:"plan_approval", id:"q", description:"复核", tasks:[
+    {id:"C", deps:["A","B"], desc:"<img>"},
+    {id:"A", deps:[], desc:"准备", status:"completed"},
+    {id:"B", deps:[], desc:"检查"},
+  ]});
+  assert.equal(window.document.querySelectorAll(".layer").length, 2);
+  assert.equal(find(".layer").children.length, 2);
+  assert.match(find(".graph-summary").textContent, /1\/3/);
+  assert.equal(find("img"), null);
+  find(".edges button").click();
+  assert.equal(window.document.activeElement.dataset.task, "A");
+  receive({type:"task_progress", task_id:"B", status:"completed", detail:"done"});
+  assert.match(find(".graph-summary").textContent, /2\/3/);
+  receive({type:"task_progress", task_id:"C", status:"failed", detail:"Blocked by failed dependency"});
+  assert.match(find(".failed .detail").textContent, /阻塞/);
+});
+
+test("workspace buttons use the command channel without submitting drafts", t => {
+  const {find, sent, receive} = panel(t);
+  find("#input").value = "保留草稿";
+  for (const command of ["/checkpoints","/restore","/rollback","/context list"]) {
+    find('[data-command="'+command+'"]').click();
+    assert.deepEqual(sent.pop(), {type:"command",command});
+    receive({type:"done", content:"ok", plain:true});
+    assert.equal(find("#input").value, "保留草稿");
+  }
+});
+
+test("cost indicates remaining session budget and clears it for an unlimited session", t => {
+  const {find, receive} = panel(t);
+  receive({type:"cost", cost:0.052, budget:0.08, remaining:0.028});
+  assert.match(find("#cost-text").textContent, /可用 ¥0.0280/);
+  assert.match(find("#cost-text").title, /0.080000/);
+  receive({type:"cost", cost:0.01});
+  assert.doesNotMatch(find("#cost-text").textContent, /可用/);
+  assert.equal(find("#cost-text").title, "");
+});
