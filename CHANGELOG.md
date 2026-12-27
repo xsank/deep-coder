@@ -1,5 +1,25 @@
 # 更新日志
 
+## 0.2.4
+
+2026-12-27
+
+- 仓库地图按符号、路径和两跳导入关系排序。编辑任务可以从用户给出的唯一符号定位源码，自动片段随剩余上下文和费用预算调整。
+- 多轮验收保留已批准的文件目标，检查 Python 和 JavaScript/TypeScript 的部分具名导入在重命名后是否失效。
+- Auto 在改名范围明确时把定义与直接具名导入方放在同一任务里，限制写入路径，保留审批、独立复核和恢复时的范围检查。
+- 复核可查看当前可用工具和实际导入关系。已定位并修改源码后，候选路径探查失败可按证据消解。必需输入缺失、拒绝和写入失败仍会阻塞交付。
+- 修复把“保持不变”或“仅供参考”的文件列为必改目标的问题。逐轮保留文件校验错误和工具失败分类，连续失败且没有进展时停止重复请求。
+- 合并重复编辑。前序任务已经完成后续目标时，核对实际写入和净差异，再交给复核。`exec` 和评测 JSON 增加失败类别和逐项诊断。
+- 压缩成功编辑的历史参数中与替换文本重复的部分，保留完整的新内容、审批和撤销记录。
+- 允许在用户配置按完整命令设置放行、询问和拒绝规则。无交互执行仍需单次授权。
+- 新增 `--suite locate` 三道不提示路径的 Go、Java 和 TypeScript 题，可离线回放、隔离判分和复评补丁。
+
+[TypeScript 跨文件改名付费复验](https://github.com/xsank/deep-coder/blob/v0.2.4/benchmarks/RESULTS-0.2.4-fix4.md)中，最终版本连续 3 次首轮交付并通过隔离复评，估算合计 ¥0.01932。该结果仅覆盖同一道题，报告列出了各轮预算和失败记录。
+
+升级前请关闭旧服务。可下载对应系统的[独立程序](https://github.com/xsank/deep-coder/releases/tag/v0.2.4)或安装 [CLI wheel](https://github.com/xsank/deep-coder/releases/download/v0.2.4/deep_coder_cli-0.2.4-py3-none-any.whl)。请同步升级 [VS Code 插件](https://github.com/xsank/deep-coder/releases/download/v0.2.4/deep-coder-0.2.4.vsix)，安装后重载窗口。
+
+[安装说明](https://github.com/xsank/deep-coder/blob/v0.2.4/doc/installation.md) · [SHA256SUMS](https://github.com/xsank/deep-coder/releases/download/v0.2.4/SHA256SUMS) · [完整变更](https://github.com/xsank/deep-coder/compare/v0.2.3...v0.2.4)
+
 ## 0.2.3
 
 2026-12-27

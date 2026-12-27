@@ -66,7 +66,60 @@ _ADVICE = re.compile(
 _LOCATE = re.compile(r"目录|查找|定位|\b(?:find|locate|list)\b", re.I)
 _LOCAL_READ = frozenset({"read_file", "list_files", "grep_files", "glob_files"})
 _LOCAL_EDIT = frozenset({"read_file", "edit_file", "multi_edit_file"})
+_IDENT = r"[\x60'\"]?([A-Za-z_$][\w$]*)[\x60'\"]?"
+_RENAME = re.compile(
+    r"(?<![\w$.])" + _IDENT + r"\s*(?:重命名为|更名为)\s*" + _IDENT + r"(?![\w$.])", re.ASCII
+)
+_EN_RENAME = re.compile(
+    r"\brename\s+(?:the\s+)?(?:exported\s+)?(?:function\s+)?"
+    + _IDENT
+    + r"\s+to\s+"
+    + _IDENT
+    + r"(?![\w$]|\.\w)",
+    re.ASCII | re.I,
+)
+_PLAN_REQUIRED = re.compile(
+    r"分步|规划|计划|分别|多次|再次|分析|审查|解释|检查|评估|禁止|只读|保留旧|"
+    r"运行|执行|新增|新建|移动|验证|编译|测试|提交|搜索|文档|上传|下载|[?？\n]|"
+    r"\b(?:plan|analyze|check|discuss|evaluate|only|run|test\w*|"
+    r"verify|build|create|add|move|commit|search|shell|git|web)\b",
+    re.I,
+)
+
+
+def requested_rename(text: str) -> tuple[str, str] | None:
+    """A single explicit symbol rename with caller updates, not a general refactor."""
+    if (
+        len(text) > 300
+        or _FILES.search(text)
+        or requires_pro(text)
+        or _ADVICE.search(text)
+        or _READ.search(text)
+    ):
+        return None
+    if re.search(
+        r"兼容|别名|保留原|不(?:用|必|需|允许)?(?:重命名|改名|更名|修改)|"
+        r"\b(?:keep|alias|never|avoid|preserve the old)\b",
+        text,
+        re.I,
+    ):
+        return None
+    if _PLAN_REQUIRED.search(re.sub(r"(?:无需|不用|不必)(?:运行)?测试", "", text)):
+        return None
+    if not re.search(r"调用方|调用处|导入|引用|\b(?:callers?|references?|imports?)\b", text, re.I):
+        return None
+    matches = _RENAME.findall(text) + _EN_RENAME.findall(text)
+    if len(matches) != 1 or matches[0][0].lower() == matches[0][1].lower():
+        return None
+    return matches[0]
+
+
 _SENSITIVE_TOOLS = {"git_commit", "git_checkout", "git_branch", "delete_file", "move_file"}
+_OLD_EXPORT = re.compile(
+    r"删除\s*(?:旧|原)(?:的|有的?)?导出(?!\s*(?:文件|目录|数据|记录|包))|"
+    r"\bdelete\s+(?:the\s+)?old\s+export\b(?!\s+(?:file|directory|data|records?)\b)",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -76,13 +129,17 @@ class Route:
     executor: ModelRole
     reviewer: ModelRole
     reason: str
-    shortcut: Literal["read", "edit", "ocr", "search", ""] = ""
+    shortcut: Literal["read", "edit", "rename", "ocr", "search", ""] = ""
     target: str = ""
+    edit_paths: tuple[str, ...] = ()
 
     def local_plan(self, request: str) -> Plan | None:
         if not self.shortcut:
             return None
         task = Task("direct", request)
+        if self.shortcut == "rename":
+            task.description = "修改 " + "、".join(self.edit_paths) + "。\n" + request
+            task.tools_needed = ["read_file", "edit_file"]
         self.apply_scope(task)
         return Plan(self.reason, [task])
 
@@ -90,11 +147,13 @@ class Route:
         task.allowed_tools = {
             "read": frozenset({"read_file"}) if self.target else _LOCAL_READ,
             "edit": _LOCAL_EDIT,
+            "rename": _LOCAL_EDIT,
             "ocr": frozenset({"ocr"}),
             "search": frozenset({"web_search"}),
         }[self.shortcut]
         task.file_target = self.target
-        task.requires_change = self.shortcut == "edit"
+        task.edit_paths = self.edit_paths
+        task.requires_change = self.shortcut in ("edit", "rename")
 
     def retry_role(self) -> ModelRole:
         # A transient tool or network failure is not evidence of model incapacity.
@@ -106,11 +165,13 @@ def requires_pro(text: str) -> bool:
 
 
 def needs_pro_review(plan: Plan) -> bool:
+    # Planner wording about a code rename alone is not a file deletion. Keep
+    # risk checks on the original request, tools, commands and changed paths.
     return (
-        len(plan.tasks) >= 5
-        or _RISK.search(plan.description) is not None
+        len(plan.tasks) + plan.merged_tasks >= 5
+        or _RISK.search(_OLD_EXPORT.sub("", plan.description)) is not None
         or any(
-            _RISK.search(t.description)
+            _RISK.search(_OLD_EXPORT.sub("", t.description))
             or _SENSITIVE_TOOLS.intersection(t.used_tools)
             or _SENSITIVE_TOOLS.intersection(t.tools_needed)
             or any(e.startswith("exec_shell ") and _RISK.search(e) for e in t.evidence)

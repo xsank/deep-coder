@@ -15,20 +15,35 @@ from deep_coder.client import DeepSeekClient, UsageStats
 from deep_coder.config import Config
 from deep_coder.tools.workspace import workspace_path
 
+TOOL_ERROR_CODES = frozenset(
+    {
+        "unknown_tool",
+        "invalid_arguments",
+        "path_rejected",
+        "not_found",
+        "wrong_file_type",
+        "edit_mismatch",
+        "edit_ambiguous",
+        "command_failed",
+        "execution_error",
+    }
+)
+
 
 @dataclass
 class ToolResult:
     content: str
     success: bool = True
     metadata: Optional[dict[str, Any]] = None
+    error_code: str = ""
 
     @classmethod
     def ok(cls, content: str, **metadata: Any) -> ToolResult:
         return cls(content=content, success=True, metadata=metadata or None)
 
     @classmethod
-    def error(cls, message: str) -> ToolResult:
-        return cls(content=message, success=False)
+    def error(cls, message: str, code: str = "execution_error") -> ToolResult:
+        return cls(content=message, success=False, error_code=code)
 
 
 class Tool(ABC):
@@ -89,6 +104,7 @@ class FileSnapshot:
     mode: int | None = None
     expected_mode: int | None = None
     run_id: str = ""
+    writer_id: str = ""
 
     @classmethod
     def read(cls, path: Path) -> FileSnapshot:
@@ -293,13 +309,13 @@ class ToolRegistry:
     async def dispatch(self, name: str, arguments: str) -> ToolResult:
         tool = self._tools.get(name)
         if not tool:
-            return ToolResult.error(f"Tool not found: {name}")
+            return ToolResult.error(f"Tool not found: {name}", "unknown_tool")
         if not self.enabled(name):
             return ToolResult.error(f"配置已禁用 {name}")
         try:
             kwargs = json.loads(arguments) if arguments else {}
             if not isinstance(kwargs, dict):
-                return ToolResult.error("Invalid arguments: expected object")
+                return ToolResult.error("Invalid arguments: expected object", "invalid_arguments")
             if isinstance(tool, DeepSeekTool) and tool.permission == "documents_allowed":
                 async with self._upload_slots:
                     return await self._execute(tool, kwargs)
@@ -308,9 +324,11 @@ class ToolRegistry:
             async with self._mutation_lock:
                 return await self._execute(tool, kwargs)
         except json.JSONDecodeError as e:
-            return ToolResult.error(f"Invalid JSON arguments: {e}")
+            return ToolResult.error(f"Invalid JSON arguments: {e}", "invalid_arguments")
         except TypeError as e:
-            return ToolResult.error(f"Invalid arguments for tool '{name}': {e}")
+            return ToolResult.error(
+                f"Invalid arguments for tool '{name}': {e}", "invalid_arguments"
+            )
         except Exception as e:
             return ToolResult.error(f"Tool execution failed: {e}")
 
@@ -323,9 +341,14 @@ class ToolRegistry:
                 raise ValueError("Invalid workspace glob")
         if name == "exec_shell":
             args.setdefault("cwd", ".")
+            if self.config.shell_rules.decide(args.get("command"), args["cwd"]) == "deny":
+                return ToolResult.error("命令被本机规则拒绝或参数无效")
         for key in ("path", "file_path", "source", "destination", "cwd"):
             if key in args:
-                args[key] = str(workspace_path(self.root, args[key]))
+                try:
+                    args[key] = str(workspace_path(self.root, args[key]))
+                except ValueError as exc:
+                    return ToolResult.error(f"Tool execution failed: {exc}", "path_rejected")
         if name.startswith("git_"):
             if self.root != Path.cwd().resolve():
                 raise ValueError("Git 工作目录不匹配")

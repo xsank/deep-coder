@@ -22,17 +22,19 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 
 from deep_coder.agent.orchestrator import Orchestrator
-from deep_coder.agent.routing import FLASH, PRO, Route, choose_route
+from deep_coder.agent.routing import _FILES, FLASH, PRO, Route, choose_route
 from deep_coder.client import COST_PER_MILLION, BudgetExceeded, DeepSeekClient
 from deep_coder.config import DEFAULT_BASE_URL, Config
+from deep_coder.repo_map import RepositoryContext
 from deep_coder.reporting import counters, summarize, table
 from deep_coder.tools.base import ToolRegistry
 from deep_coder.tools.file_ops import EditFileTool, ReadFileTool, WriteFileTool
 
 if __package__:
-    from . import batch, patches, regressions
+    from . import batch, locate, patches, regressions
 else:
     import batch
+    import locate
     import patches
     import regressions
 
@@ -72,6 +74,9 @@ CASES = {
 }
 
 
+SUITES = {"real": regressions.CASES, "smoke": CASES, "locate": locate.CASES}
+
+
 def replay(files, case):
     ticks = chr(96) * 3
 
@@ -97,20 +102,27 @@ def replay(files, case):
             }
         if messages[-1]["role"] == "tool":
             return {"content": "Updated"}
-        name = next(iter(files)) if len(files) == 1 else messages[-1]["content"]
-        old, new = files[name]
+        assigned = set(_FILES.findall(messages[-1]["content"]))
+        names = [n for n in files if len(files) == 1 or n in assigned]
+        if not names:
+            raise ValueError("Replay task has no assigned file")
         return {
             "tool_calls": [
                 {
-                    "id": "edit",
+                    "id": f"edit-{i}",
                     "type": "function",
                     "function": {
                         "name": "edit_file",
                         "arguments": json.dumps(
-                            {"file_path": name, "old_string": old, "new_string": new}
+                            {
+                                "file_path": name,
+                                "old_string": files[name][0],
+                                "new_string": files[name][1],
+                            }
                         ),
                     },
                 }
+                for i, name in enumerate(names)
             ]
         }
 
@@ -118,8 +130,9 @@ def replay(files, case):
 
 
 async def trial(case, variant, args):
-    real = args.suite == "real"
-    prompt, files = (regressions.CASES if real else CASES)[case]
+    prompt, files = SUITES[args.suite][case]
+    blind = args.suite == "locate"
+    targets = {k: pair for k, pair in files.items() if pair[0] != pair[1]}
     planner, executor, workers = VARIANTS[variant]
     cfg = Config(shell_allowed=False, approval_policy="auto")
     cfg.agent.max_workers = workers
@@ -137,7 +150,7 @@ async def trial(case, variant, args):
         cfg.agent.off_peak_dates = args.off_peak_dates
     client = DeepSeekClient(cfg)
     if not args.live:
-        client.collect_stream = replay(files, case)
+        client.collect_stream = replay(targets if blind else files, case)
     registry = ToolRegistry()
     for tool in (ReadFileTool(), EditFileTool(), WriteFileTool()):
         registry.register(tool)
@@ -145,6 +158,14 @@ async def trial(case, variant, args):
         root = Path(folder)
         for name, (original, _) in files.items():
             (root / name).write_bytes((original + "\n").encode())
+        request = prompt + " 仅修改指定内容，无需测试。"
+        if blind:
+            # Measure retrieval separately from the scripted or live planner.
+            index = RepositoryContext(root)
+            index.refresh(False)
+            hit = index.locate(prompt)
+        else:
+            request += "文件为 " + ", ".join(files)
         agent = Orchestrator(client, cfg, registry, router=router, terminal=False)
         agent.set_cwd(folder)
         # No global/store, project notes or previous conversation in a benchmark.
@@ -154,7 +175,7 @@ async def trial(case, variant, args):
         error = None
         try:
             await asyncio.wait_for(
-                agent.process(prompt + " 仅修改指定内容，无需测试。文件为 " + ", ".join(files)),
+                agent.process(request),
                 timeout=args.timeout,
             )
         except BudgetExceeded:
@@ -172,6 +193,15 @@ async def trial(case, variant, args):
             variant=variant,
             route=agent.route_summary(),
             rounds=agent.last_rounds,
+            failure_code=(
+                "timeout"
+                if error == "TimeoutError"
+                else "budget"
+                if error == "budget"
+                else agent.last_failure_code or ("request_failed" if error else None)
+            ),
+            task_outcomes=agent.last_task_outcomes,
+            merged_tasks=agent.last_merged_tasks,
             followups=agent.last_followups,
             review_repairs=agent.last_review_repairs,
             agent_status=agent.last_status,
@@ -182,6 +212,11 @@ async def trial(case, variant, args):
             error=error,
             **{k: v if args.live else None for k, v in usage.items()},
         )
+        if blind:
+            row["localization"] = {
+                "symbol_hit": bool(hit and hit[0] in targets),
+                "exact_files": set(row["net_changes"]) == set(targets),
+            }
         return row, patches.capture(root, files)
 
 
@@ -204,19 +239,19 @@ def preflight(cases, docker):
     for case, (_, files) in cases.items():
         for i in (0, 1):
             code = {k: pair[i] for k, pair in files.items()}
-            if regressions.verify(case, code, docker=docker) != bool(i):
+            verifier = locate if case in locate.CASES else regressions
+            if verifier.verify(case, code, docker=docker) != bool(i):
                 raise ValueError(f"评测前置检查失败 {case}，请检查初始代码、参考实现与运行环境")
 
 
 def judge(row, patch, files, args):
     start = time.monotonic()
-    passed = patches.grade(
-        row["case"],
-        files,
-        patch,
-        real=args.suite == "real",
-        docker=args.docker or args.live or bool(args.regrade),
-    )
+    docker = args.docker or args.live or bool(args.regrade)
+    case = row["case"]
+    if args.suite == "locate":
+        passed = locate.verify(case, patches.restore(files, patch), docker=docker)
+    else:
+        passed = patches.grade(case, files, patch, real=args.suite == "real", docker=docker)
     return dict(
         row,
         passed=passed,
@@ -288,7 +323,7 @@ def process(args, config, cases, ledger, cfg):
         raise ValueError("批次包含未知任务")
 
     def check_cases(keys):
-        if keys and args.suite == "real":
+        if keys and args.suite in ("locate", "real"):
             needed = {tasks[key][0] for key in keys}
             preflight(
                 {k: v for k, v in cases.items() if k in needed}, config["verifier"] == "docker"
@@ -416,7 +451,7 @@ def prepare(args, old):
         or args.total_budget == 0
     ):
         raise ValueError("预算、重复次数和超时必须是有限正数")
-    source = regressions.CASES if args.suite == "real" else CASES
+    source = SUITES[args.suite]
     if not args.cases:
         args.cases = list(source)
     if set(args.cases) - source.keys() or len(set(args.cases)) != len(args.cases):
@@ -427,20 +462,29 @@ def prepare(args, old):
     baseline = batch.fingerprint(
         {k: [p, {n: v[0] for n, v in f.items()}] for k, (p, f) in source.items()}
     )
-    docker = args.suite == "real" and (args.live or args.docker or args.regrade)
-    verifier = ("docker" if docker else "reference-only") if args.suite == "real" else "ast"
+    docker = args.suite != "smoke" and (args.live or args.docker or args.regrade)
+    verifier = "docker" if docker else ("ast" if args.suite == "smoke" else "reference-only")
     image = None
     if docker:
-        cmd = ["docker", "image", "inspect", regressions.IMAGE, "--format", "{{.Id}}"]
-        try:
-            info = subprocess.run(cmd, text=True, capture_output=True, timeout=15)
-            image = info.stdout.strip() if info.returncode == 0 else None
-        except (OSError, subprocess.TimeoutExpired):
-            if not args.dry_run:
-                raise
-
-        if not image and not args.dry_run:
-            raise ValueError(f"请先准备 Docker 本地镜像 {regressions.IMAGE}")
+        tags = (
+            [locate.IMAGES[case] for case in cases]
+            if args.suite == "locate"
+            else [regressions.IMAGE]
+        )
+        ids = {}
+        for tag in tags:
+            cmd = ["docker", "image", "inspect", tag, "--format", "{{.Id}}"]
+            try:
+                info = subprocess.run(cmd, text=True, capture_output=True, timeout=15)
+                if info.returncode == 0 and info.stdout.strip():
+                    ids[tag] = info.stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                if not args.dry_run:
+                    raise
+            if tag not in ids and not args.dry_run:
+                raise ValueError(f"请先准备 Docker 本地镜像 {tag}")
+        if ids.keys() == set(tags):
+            image = ids if args.suite == "locate" else ids[regressions.IMAGE]
     if args.regrade:
         if old["baseline"] != baseline:
             raise ValueError("初始代码或题面不匹配，不能复评")
@@ -508,9 +552,9 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--live", action="store_true", help="向 DeepSeek 发送评测题目并付费")
-    parser.add_argument("--suite", choices=("smoke", "real"))
+    parser.add_argument("--suite", choices=tuple(SUITES))
     parser.add_argument(
-        "--docker", action="store_true", default=None, help="离线 real 回放也使用 Docker"
+        "--docker", action="store_true", default=None, help="离线 real / locate 回放也使用 Docker"
     )
     parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS))
     parser.add_argument("--cases", nargs="+", help="只运行指定题目")

@@ -54,6 +54,7 @@ async def run_task(args, cfg):
     # A global interactive "auto" preference must not grant unattended execution.
     if cfg.approval_policy == "auto":
         cfg.approval_policy = "on-request"
+    cfg.shell_rules = cfg.shell_rules.model_copy(update={"allow": []})
     cfg.web_allowed = cfg.documents_allowed = False
     cfg.shell_allowed &= bool(args.allow_shell or args.verify)
     if args.verify:
@@ -64,6 +65,10 @@ async def run_task(args, cfg):
         allowed.add("exec_shell")
 
     async def approve(name, arguments):
+        if name == "exec_shell":
+            params = json.loads(arguments)
+            if cfg.shell_rules.decide(params.get("command"), params.get("cwd", ".")) == "ask":
+                return False
         return cfg.approval_policy == "on-request" and name in allowed
 
     async def plan(*_):
@@ -128,6 +133,10 @@ async def run_task(args, cfg):
         duration_seconds=row["seconds"],
         cost_cny=row["cost_cny"],
         checkpoint_id=agent.last_run_id,
+        failure_code=row["failure_code"],
+        rounds=agent.last_rounds,
+        task_outcomes=agent.last_task_outcomes,
+        merged_tasks=agent.last_merged_tasks,
         followups=agent.last_followups,
         cached=agent.loaded_complete,
         message=text,

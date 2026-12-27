@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal, cast, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -72,10 +74,39 @@ class AgentConfig(BaseModel):
     off_peak_dates: list[str] = Field(default_factory=list)
 
 
+class ShellRules(BaseModel):
+    """Local preferences for complete command lines, not a shell parser."""
+
+    model_config = ConfigDict(extra="forbid")
+    allow: list[str] = Field(default_factory=list)
+    ask: list[str] = Field(default_factory=list)
+    deny: list[str] = Field(default_factory=list)
+
+    @field_validator("allow")
+    @classmethod
+    def exact_commands(cls, items: list[str]) -> list[str]:
+        if any(not re.fullmatch(r"[\w./:+@=-]+(?: [\w./:+@=-]+)*", c, re.ASCII) for c in items):
+            raise ValueError("shell_rules.allow 仅支持完整的简单命令，不允许通配符或 Shell 语法")
+        return items
+
+    def decide(self, command: str, cwd: str = ".") -> str:
+        if not isinstance(command, str) or not command.strip():
+            return "deny"
+        line = " ".join(command.split())
+        for action, rules in (("deny", self.deny), ("ask", self.ask)):
+            for pattern in rules:
+                if fnmatchcase(line, pattern) or (pattern.endswith(" *") and line == pattern[:-2]):
+                    return action
+        if cwd == "." and command in self.allow:
+            return "allow"
+        return "default"
+
+
 class Config(BaseModel):
     model: ModelConfig = Field(default_factory=ModelConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     shell_allowed: bool = Field(default=True)
+    shell_rules: ShellRules = Field(default_factory=ShellRules)
     web_allowed: bool = False
     documents_allowed: bool = False
     approval_policy: Literal["on-request", "auto", "always", "none"] = "on-request"
@@ -88,6 +119,8 @@ class Config(BaseModel):
         agent = data.get("agent", {})
         if not isinstance(agent, dict) or not isinstance(model, dict):
             raise ValueError("model 和 agent 必须是 TOML 表")
+        if not project and "shell_rules" in data:
+            config.shell_rules = ShellRules.model_validate(data["shell_rules"])
         if project:
             # A repository is not a trusted source for endpoints, commands or grants.
             model = {
@@ -157,7 +190,7 @@ class Config(BaseModel):
         temp = Path(f.name)
         try:
             with f:
-                tomli_w.dump(self.model_dump(), f)
+                tomli_w.dump(self.model_dump(exclude={"shell_rules"} if local else None), f)
             temp.replace(config_file)
         finally:
             temp.unlink(missing_ok=True)

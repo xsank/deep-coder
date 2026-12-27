@@ -218,3 +218,46 @@ def test_first_round_metric_requires_graded_delivery_and_net_change():
     )
     assert data["first_round_completed"] == data["review_repairs"] == 1
     assert data["first_round_completion_rate"] == 0.2
+
+
+@pytest.mark.parametrize("success", [True, False])
+async def test_compact_old_source_only_after_success_and_keep_originals(success):
+    before = ("# 保留\n" * 130) + "old_name = 1\n" + ("# 尾部\n" * 120)
+    after = before.replace("old_name = 1", "new_name = 3")
+    if success:
+        Path("sample.py").write_text(before)
+    instruction = call("edit_file", file_path="sample.py", old_string=before, new_string=after)
+    instruction["reasoning_content"] = "trace"
+    raw = instruction["tool_calls"][0]["function"]["arguments"]
+    agent = build(instruction, "summary", DONE)
+    approve = AsyncMock(return_value=True)
+    agent.set_approve_handler(approve)
+    await agent.process(REQUEST)
+    assistant, tool = agent.client.log[1][1][-2:]
+    assert assistant["reasoning_content"] == "trace"
+    history = assistant["tool_calls"][0]
+    assert history["id"] == tool["tool_call_id"]
+    assert instruction["tool_calls"][0]["function"]["arguments"] == raw
+    assert json.loads(approve.await_args.args[1])["old_string"] == before
+    projected = json.loads(history["function"]["arguments"])
+    assert projected["new_string"] == after
+    if success:
+        assert len(projected["old_string"]) < len(before) // 2
+        assert "old_name = 1" in projected["old_string"] and "省略" in projected["old_string"]
+        assert Path("sample.py").read_text() == after
+        snap = agent.tool_registry.snapshots.since(0)[0]
+        assert snap.original_content == before and snap.expected == after
+        review = agent.client.log[-1][1][-1]["content"]
+        assert "-old_name = 1" in review and "+new_name = 3" in review
+    else:
+        assert projected["old_string"] == before
+        assert not agent.tool_registry.snapshots.since(0)
+
+
+def test_dependency_summary_preserves_end_and_groups_identical_output():
+    from deep_coder.agent.prompt_context import dependency_summary
+
+    paragraph = "header" + "x" * 4200 + "footer"
+    summary = dependency_summary([("one", paragraph), ("two", paragraph), ("three", "third")])
+    assert len(summary) < 2000 and summary.count("header") == summary.count("footer") == 1
+    assert "one, two" in summary and "third" in summary

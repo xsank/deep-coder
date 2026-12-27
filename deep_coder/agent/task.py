@@ -7,6 +7,22 @@ from enum import Enum
 from graphlib import TopologicalSorter
 from typing import Any, Optional
 
+TASK_FAILURES = frozenset(
+    {
+        "worker_error",
+        "denied",
+        "tool_error",
+        "repeated_tool_error",
+        "empty_response",
+        "no_tool_result",
+        "no_task_change",
+        "iteration_limit",
+        "timeout",
+        "blocked",
+        "budget",
+    }
+)
+
 
 class TaskStatus(str, Enum):
     PENDING = "pending"
@@ -30,14 +46,19 @@ class Task:
     write_attempts: int = field(default=0, init=False)
     evidence: list[str] = field(default_factory=list)
     tool_errors: dict[str, str] = field(default_factory=dict)
+    tool_error_counts: dict[str, int] = field(default_factory=dict, init=False)
+    recovered_reads: int = field(default=0, init=False)
     denied: bool = False
     mutated: bool = False
     remote_requested: bool = False
     pending_effect: str = ""
     resumed: bool = False
+    failure_code: str | None = field(default=None, init=False)
+    coverage: str | None = field(default=None, init=False)
     # Runtime only. No scope or evidence is accepted from a model-generated plan.
     allowed_tools: frozenset[str] | None = None
     file_target: str = ""
+    edit_paths: tuple[str, ...] = field(default=(), init=False)
     requires_change: bool = False
     used_tools: set[str] = field(default_factory=set)
     changed_files: set[str] = field(default_factory=set)
@@ -73,17 +94,24 @@ class Task:
         self.status = TaskStatus.COMPLETED
         self.result = result
         self.error = None
+        self.failure_code = None
 
-    def mark_failed(self, error: str) -> None:
+    def mark_failed(self, error: str, code: str = "worker_error") -> None:
+        self.coverage = None
+        self.failure_code = "denied" if self.denied else code
         self.status = TaskStatus.FAILED
         self.error = error
         self.result = None
 
     def mark_retrying(self) -> None:
+        self.failure_code = self.coverage = None
         self.status = TaskStatus.RETRYING
         self.retry_count += 1
         self.result = None
         self.error = None
+
+
+RoundDiagnostics = dict[str, int | str | dict[str, int] | None]
 
 
 @dataclass
@@ -91,8 +119,9 @@ class Plan:
     description: str
     tasks: list[Task]
     # Runtime evidence, never accepted from a model-generated plan.
-    diagnostics: dict[str, int | str] = field(default_factory=dict, init=False)
+    diagnostics: RoundDiagnostics = field(default_factory=dict, init=False)
 
+    merged_tasks: int = field(default=0, init=False)
     # Boundary in the request's undo stack, preserved when a review is resumed.
     snapshot_end: int | None = field(default=None, init=False)
     check_passed: bool | None = field(default=None, init=False)

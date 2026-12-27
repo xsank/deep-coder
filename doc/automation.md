@@ -14,8 +14,11 @@ deep-coder exec --resume 0123456789ab --allow-write --verify "python -m unittest
 
 - `--allow-write` 允许原生文件工具写入、删除和移动。`--verify` 只授权指定验收命令，不能授予 Worker 任意 Shell 权限。`--allow-shell` 会允许模型自行选择命令，以本机用户权限运行，可改动工作区以外的内容。没有隔离环境时请谨慎开启。
 - 无交互模式关闭联网搜索、文件上传和原生 Git 写操作，不继承全局 `auto` 自动授权。已禁用的 Shell 和强制逐次审批策略仍生效。启用的全局 `verify_command` 也需要授权，可用 `--verify` 为本次任务指定命令。
+- `exec` 忽略交互式 `[shell_rules].allow`。命中 `ask` 的模型命令即使有 `--allow-shell` 也无法获得逐次确认，会被拒绝。`--verify` 可单独授权这一条验收命令。`deny` 始终生效，详见[命令规则](configuration.md)。
 - `--budget` 为单次执行的人民币软上限，有全局预算时取较小值。`--timeout` 默认为 300 秒。已获批计划会保存检查点。恢复已完成记录时 `cached=true`，默认只显示历史结果。若显式传入 `--verify`，将重新执行该命令并返回本次检查结果。两种情况都不调用模型。无法确认副作用的任务需手工核对。
 - `--output json` 将单个 JSON 对象写入标准输出。`reported` 表示 Agent 报告完成，`verified` 表示独立命令的结果，未检查时为 `null`。仅模型复核时返回 5。`changes` 只覆盖原生文件工具。`checkpoint_id` 在生成计划前可能为空。
+- `failure_code` 记录本次失败类别。`task_outcomes` 给出每轮子任务状态和前序证据复用方式，`merged_tasks` 统计审批前合并的重复编辑。`stats --format json` 可按 `failure_reasons` 汇总带分类的记录。
+- `rounds` 提供每轮执行与文件校验的错误码、工具失败分类计数和净变化文件数。可用 `rounds[0].file_issue` 查看首轮问题，即使后续补做出现了不同的错误。
 - `followups` 列出各轮补做请求的原因分类、运行时问题、进展与决定。没有补做请求时返回空数组。具体取值见[任务验收](acceptance.md)。`message` 和 `changes` 可能包含任务内容和文件名，分享前请检查。
 
 | 退出码 | 含义 |

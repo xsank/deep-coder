@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import hashlib
 import json
 from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Coroutine, Optional
 
-from deep_coder.agent.acceptance import FILE_TOOLS
-from deep_coder.agent.prompt_context import edit_read
+from deep_coder.agent.acceptance import FILE_TOOLS, acknowledges_dependency
+from deep_coder.agent.prompt_context import compact_edit_call, context_allowance, edit_read
+from deep_coder.agent.read_evidence import ReadEvidence
 from deep_coder.agent.task import Task
 from deep_coder.client import DeepSeekClient, strip_dsml
 from deep_coder.config import Config
@@ -18,7 +20,7 @@ from deep_coder.display import print_file_diff, summarize_tool_args, summarize_t
 from deep_coder.models import ModelRole
 from deep_coder.prompts.system import get_worker_prompt
 from deep_coder.tool_commands import approval_details
-from deep_coder.tools.base import DeepSeekTool, Tool, ToolRegistry
+from deep_coder.tools.base import TOOL_ERROR_CODES, DeepSeekTool, Tool, ToolRegistry
 from deep_coder.tools.workspace import workspace_path
 
 OnWorkerStatus = Optional[Callable[[str, str, str], Coroutine[Any, Any, None]]]
@@ -106,6 +108,8 @@ class Worker:
         cached_coder_md: Any = None,
         cached_memories: Any = None,
         model_role: ModelRole = ModelRole.FLASH,
+        prior_edits: bool = False,
+        requirements: str = "",
     ) -> str:
         task.mark_running()
         if on_status:
@@ -130,12 +134,22 @@ class Worker:
                 "\n仅可使用已提供的工具。必须取得真实工具结果，不能假定任务已完成。"
                 "最终直接回答用户，说明具体依据及未验证的部分。"
             )
+        if task.edit_paths:
+            system_prompt += (
+                "\n本任务须在同一轮内同步更新定义和各直接导入方。"
+                "仅可精确编辑以下文件：" + "、".join(task.edit_paths) + "。"
+            )
         if task.resumed:
             system_prompt += (
                 "\n从检查点继续。先核对已执行的操作，不得重复已有修改。"
                 f"\n既有执行记录（数据） {task.evidence[-12:]}"
             )
-        if task.requires_change:
+        if prior_edits:
+            system_prompt += (
+                "\n前序任务已实际修改目标。请核对本项要求，已满足时注明前序已完成及依据，"
+                "不要重复写入。仍有缺口时按授权编辑。"
+            )
+        elif task.requires_change:
             system_prompt += (
                 "\n本任务要求实际修改。定位后立即用获准的文件工具保存差异，"
                 "不要只分析或汇报计划。无需改动或无法修改时说明原因，不得伪造变更。"
@@ -153,7 +167,13 @@ class Worker:
             task_brief += "..."
 
         initial: dict[str, str | None] = {}
-        reads: dict[str, int] = {}
+        locations = ReadEvidence(
+            self.tool_registry.root, "\n".join((requirements, task.description, task.context))
+        )
+        reads: dict[str, tuple[int, bytes]] = {}
+        failed_batches = 0
+        last_errors: set[tuple[str, str, str]] = set()
+        last_reads: dict[str, bytes] = {}
         max_iterations = 30
         for iteration in range(max_iterations):
             if on_worker_status:
@@ -170,8 +190,14 @@ class Worker:
             )
 
             if response.get("tool_calls"):
-                messages.append(_make_assistant_msg(response))
-                for tc in response["tool_calls"]:
+                # Project successful edit arguments into subsequent requests only.
+                # Execute the original calls and keep the provider response untouched.
+                history = _make_assistant_msg(response)
+                history["tool_calls"] = list(response["tool_calls"])
+                messages.append(history)
+                errors: set[tuple[str, str, str]] = set()
+                progress = False
+                for index, tc in enumerate(response["tool_calls"]):
                     fn = tc["function"]
                     tool_name = fn["name"]
 
@@ -204,13 +230,15 @@ class Worker:
                         task.denied = True
                         task.mark_failed(f"当前计划未授权 {tool_name}")
                         return task.error
-                    if task.file_target:
+                    if task.file_target or (task.edit_paths and tool_name in FILE_TOOLS):
                         root = self.tool_registry.root
                         try:
                             args = json.loads(fn["arguments"])
-                            in_scope = workspace_path(root, args["file_path"]) == workspace_path(
-                                root, task.file_target
-                            )
+                            target = workspace_path(root, args["file_path"])
+                            if task.edit_paths:
+                                in_scope = any(target == root / path for path in task.edit_paths)
+                            else:
+                                in_scope = target == workspace_path(root, task.file_target)
                         except (ValueError, KeyError, TypeError, OSError, RuntimeError):
                             in_scope = False
                         if not in_scope:
@@ -221,10 +249,25 @@ class Worker:
                         task.denied = True
                         task.mark_failed(f"配置已禁用 {tool_name}")
                         return task.error
-                    if tool_obj and (
-                        not self._should_auto_approve(tool_obj)
-                        or (task.resumed and tool_obj.requires_approval)
-                    ):
+                    auto = bool(tool_obj and self._should_auto_approve(tool_obj))
+                    if tool_name == "exec_shell":
+                        try:
+                            params = json.loads(fn["arguments"])
+                            rule = self.config.shell_rules.decide(
+                                params.get("command"), params.get("cwd", ".")
+                            )
+                        except (ValueError, TypeError, AttributeError):
+                            rule = "deny"
+                        if rule == "deny":
+                            task.denied = True
+                            task.mark_failed("命令被本机规则拒绝或参数无效")
+                            return task.error
+                        if rule != "default":
+                            auto = rule == "allow" and self.config.approval_policy in (
+                                "auto",
+                                "on-request",
+                            )
+                    if tool_obj and (not auto or (task.resumed and tool_obj.requires_approval)):
                         # A timeout during approval must not trigger a second request.
                         task.denied = True
                         try:
@@ -268,17 +311,44 @@ class Worker:
                             error_key = f"shell {args.get('cwd', '.')} {args.get('command', '')}"
                         elif "file_path" in args or "source" in args:
                             error_key += ":" + str(args.get("file_path", args.get("source")))
+                    if tool_name == "edit_file" and result.success and isinstance(args, dict):
+                        history["tool_calls"][index] = compact_edit_call(tc, args)
                     if result.success:
+                        # Repeating a successful read alongside the same failing
+                        # calls must not indefinitely postpone the stop.
+                        if tool_obj and tool_obj.is_read_only:
+                            digest = hashlib.sha256(result.content.encode()).digest()
+                            progress |= last_reads.get(error_key) != digest
+                            last_reads[error_key] = digest
+                        else:
+                            progress = True
                         task.used_tools.add(tool_name)
+                        progress |= error_key in task.tool_errors
                         task.tool_errors.pop(error_key, None)
                     else:
                         task.tool_errors[error_key] = result.content[:500]
+                        label = result.error_code
+                        if tool_name == "exec_shell" and label in ("", "execution_error"):
+                            label = "command_failed"
+                        elif label not in TOOL_ERROR_CODES:
+                            label = "execution_error"
+                        counts = task.tool_error_counts
+                        counts[label] = counts.get(label, 0) + 1
+                        # Compare locally, independently of model-supplied call IDs.
+                        params = json.dumps(args, sort_keys=True) if args else fn["arguments"]
+                        errors.add((tool_name, params, label))
+                    if tool_name == "read_file" and isinstance(args, dict):
+                        locations.observe(
+                            error_key, args.get("file_path"), None if result.success else label
+                        )
                     code = (result.metadata or {}).get("exit_code")
                     task.evidence.append(
                         f"{tool_name} {args_summary}: success={result.success} exit={code}"
                     )
                     if result.success and result.metadata and "old_content" in result.metadata:
                         for snap in result.metadata.get("changes", []):
+                            snap.writer_id = task.id
+                            locations.edited(tool_name, snap)
                             name = str(Path(snap.file_path).relative_to(self.tool_registry.root))
                             old = initial.setdefault(name, snap.original_content)
                             if old == snap.expected:
@@ -318,19 +388,30 @@ class Worker:
                         )
                     content = result.content
                     if tool_name == "read_file" and result.success and task.requires_change:
-                        if isinstance(args, dict) and not {"offset", "limit"}.intersection(args):
-                            content = edit_read(
-                                content, task.description + "\n" + conversation_summary
+                        if (
+                            len(content) > 640
+                            and isinstance(args, dict)
+                            and not {"offset", "limit"}.intersection(args)
+                        ):
+                            allowance = context_allowance(
+                                self.config, self.tool_registry.usage, model_role, messages
                             )
-                        # The tool still runs every time. Keep the newest copy and preserve
-                        # the assistant/tool-call pairs required by the provider.
+                            content = edit_read(
+                                content,
+                                task.description + "\n" + conversation_summary,
+                                limit=max(640, allowance),
+                            )
+                        # Compare the original numbered output. Dynamic windows can shrink
+                        # between identical reads or conceal a change outside the excerpt.
+                        digest = last_reads[error_key]
                         previous = reads.get(error_key)
-                        if previous is not None and messages[previous]["content"] == content:
-                            messages[previous] = {
-                                **messages[previous],
+                        if previous and previous[1] == digest:
+                            older = previous[0]
+                            messages[older] = {
+                                **messages[older],
                                 "content": "重复读取，原文见后续相同文件的工具结果。",
                             }
-                        reads[error_key] = len(messages)
+                        reads[error_key] = len(messages), digest
                     messages.append(
                         {
                             "role": "tool",
@@ -338,19 +419,38 @@ class Worker:
                             "content": content,
                         }
                     )
+                # Allow a correction. Finish the batch first so a later successful
+                # operation (including a corrected edit) can break the streak.
+                if progress or not errors:
+                    failed_batches = 0
+                    last_errors.clear()
+                else:
+                    failed_batches += 1
+                    if errors == last_errors or failed_batches >= 3:
+                        task.mark_failed(
+                            "工具调用连续失败，停止重复请求。请核对工具参数和目标。",
+                            "repeated_tool_error",
+                        )
+                        return task.error
+                    last_errors = errors
             else:
                 content = strip_dsml(response.get("content") or "")
+                if content.strip():
+                    locations.reconcile(task)
                 if task.tool_errors or not content.strip():
                     task.mark_failed(
-                        str(task.tool_errors) if task.tool_errors else "Empty worker response"
+                        str(task.tool_errors) if task.tool_errors else "Empty worker response",
+                        "tool_error" if task.tool_errors else "empty_response",
                     )
                     return task.error
                 if task.allowed_tools is not None and not task.used_tools:
-                    task.mark_failed("缺少工具执行证据")
+                    task.mark_failed("缺少工具执行证据", "no_tool_result")
                     return task.error
                 if task.requires_change and not task.changed_files:
-                    task.mark_failed("未检测到目标文件的实际修改")
-                    return task.error
+                    if not (prior_edits and acknowledges_dependency(task, content)):
+                        task.mark_failed("未检测到目标文件的实际修改", "no_task_change")
+                        return task.error
+                    task.coverage = "dependency"
                 task.mark_completed(content)
                 if on_status:
                     await on_status(task, "completed")
@@ -358,7 +458,7 @@ class Worker:
                     await on_worker_status(task.id, "completed", "done")
                 return content
 
-        task.mark_failed("Max iterations reached without completing the task")
+        task.mark_failed("Max iterations reached without completing the task", "iteration_limit")
         if on_status:
             await on_status(task, "failed")
         if on_worker_status:

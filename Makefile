@@ -27,6 +27,7 @@ check: lint test
 	python scripts/benchmark_report.py
 	python benchmarks/compare.py > /dev/null
 	python benchmarks/compare.py --suite real --variants auto > /dev/null
+	python benchmarks/compare.py --suite locate --variants auto > /dev/null
 
 wheel:
 	python -m build

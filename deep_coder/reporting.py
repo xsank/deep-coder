@@ -96,8 +96,18 @@ def measured(agent, source):
                 status = "timeout"
             else:
                 status = "unverified"
+        failure = agent.last_failure_code
+        if status in ("budget", "timeout", "interrupted"):
+            failure = status
+        elif status == "approval_required":
+            failure = failure or "denied"
+        elif status == "failed":
+            failure = failure or "request_failed"
+        elif passed is False and reported:
+            failure = "check_failed"
         row.update(
             {k: round(v - before[k], 10) for k, v in counters(usage).items()},
+            failure_code=failure,
             timestamp=time.time(),
             source=source,
             variant=agent.config.agent.routing_mode,
@@ -148,7 +158,44 @@ def metrics(items):
         followups = [f for i in items for f in i["followups"]]
         reasons = dict(Counter(f["reason_code"] for f in followups))
         stops = sum(f["decision"] == "no_progress" for f in followups)
+    diagnostics = {}
+    if n and all(isinstance(i.get("rounds"), list) for i in items):
+        rounds = [r for i in items for r in i["rounds"]]
+        if rounds and all(
+            isinstance(r, dict) and "file_issue" in r and isinstance(r.get("tool_errors"), dict)
+            for r in rounds
+        ):
+            errors: Counter[str] = Counter()
+            for r in rounds:
+                errors.update(r["tool_errors"])
+            if any("recovered_reads" in r for r in rounds):
+                diagnostics["recovered_reads"] = sum(r.get("recovered_reads", 0) for r in rounds)
+            diagnostics.update(
+                file_issues=dict(Counter(r["file_issue"] for r in rounds if r["file_issue"])),
+                tool_errors=dict(errors),
+                repeated_tool_stops=sum(
+                    r.get("failure_code") == "repeated_tool_error" for r in rounds
+                ),
+            )
+    if n and all("failure_code" in item for item in items):
+        diagnostics["failure_reasons"] = dict(
+            Counter(item["failure_code"] for item in items if item["failure_code"])
+        )
+    if n and all(isinstance(item.get("task_outcomes"), list) for item in items):
+        outcomes = [outcome for item in items for outcome in item["task_outcomes"]]
+        diagnostics["task_failures"] = dict(
+            Counter(t["failure_code"] for t in outcomes if t.get("failure_code"))
+        )
+        diagnostics["covered_tasks"] = sum(bool(t.get("coverage")) for t in outcomes)
+        diagnostics["merged_tasks"] = sum(item.get("merged_tasks", 0) for item in items)
+    localization = {}
+    for key in ("symbol_hit", "exact_files"):
+        values = [row.get("localization", {}).get(key) for row in items]
+        if values and all(isinstance(value, bool) for value in values):
+            localization[key + "_rate"] = sum(values) / n
     return dict(
+        **localization,
+        **diagnostics,
         runs=n,
         followup_reasons=reasons,
         no_progress_stops=stops,

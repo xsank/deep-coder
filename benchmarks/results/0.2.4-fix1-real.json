@@ -1,0 +1,190 @@
+{
+  "run_id": "v024-final-qnkbvv9s-real",
+  "mode": "live",
+  "suite": "real",
+  "jobs": 1,
+  "verifier": "docker",
+  "regraded": false,
+  "budget_per_trial": 0.08,
+  "total_budget": 0.16,
+  "spent_cny": 0.030654,
+  "new_cost_cny": 0.030654,
+  "uncertain_cny": 0.0,
+  "pending": 0,
+  "cached": 0,
+  "config": {
+    "suite": "real",
+    "variants": [
+      "auto"
+    ],
+    "repeat": 1,
+    "budget": 0.08,
+    "timeout": 240,
+    "docker": false,
+    "cases": [
+      "dag",
+      "retry"
+    ],
+    "baseline": "7c19de3482fb51579e5bac99b502487d5fd844207c1bf7c0f80bffab67002e4d",
+    "implementation": "3d647b7c571228cbfe552d5151484743cfc148bf0fc320eb5050df1926a7eeaa",
+    "live": true,
+    "verifier": "docker",
+    "image": "sha256:466c0182639be3c46be2bd95edae0a22e92ff39913aeca0fc8b6c1b22942dccb",
+    "off_peak_dates": [],
+    "models": {
+      "pro_model": "deepseek-v4-pro",
+      "flash_model": "deepseek-flash",
+      "max_tokens": 16384,
+      "temperature": 0.0,
+      "reasoning_effort": "high",
+      "context_limit": 900000
+    }
+  },
+  "summary": {
+    "auto": {
+      "failure_reasons": {},
+      "task_failures": {},
+      "covered_tasks": 0,
+      "merged_tasks": 0,
+      "runs": 2,
+      "followup_reasons": {},
+      "no_progress_stops": 0,
+      "first_round_completed": 2,
+      "first_round_completion_rate": 1.0,
+      "review_repairs": 0,
+      "verified": 2,
+      "unverified": 0,
+      "passed": 2,
+      "completed": 2,
+      "pass_rate": 1.0,
+      "completion_rate": 1.0,
+      "reported": 2,
+      "passed_unreported": 0,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "statuses": {
+        "complete": 2
+      },
+      "p50": 11.71485,
+      "p95": 15.4533,
+      "mean_seconds": 11.71485,
+      "total_cny": 0.030654,
+      "requests": 13,
+      "mean_cny": 0.015327,
+      "cny_per_completed": 0.015327,
+      "cny_per_pass": 0.015327,
+      "pro_requests": 0,
+      "flash_requests": 13,
+      "prompt_tokens": 28310,
+      "output_tokens": 5290,
+      "cached_tokens": 19200,
+      "pro_request_rate": 0.0,
+      "cache_hit_rate": 0.6782055810667609
+    }
+  },
+  "trials": [
+    {
+      "case": "dag",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00863 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 2,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 15.4533,
+      "error": null,
+      "cost_cny": 0.020089,
+      "requests": 7,
+      "prompt_tokens": 18053,
+      "output_tokens": 3645,
+      "cached_tokens": 12800,
+      "flash_requests": 7,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "47faf1e109eadb0edbe185a1780793c4baf9e0b0e061d6d2179f81ee81c09bfd",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.3686
+    },
+    {
+      "case": "retry",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00862 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "failure_code": null,
+      "task_outcomes": [
+        {
+          "round": 1,
+          "index": 1,
+          "status": "completed",
+          "failure_code": null,
+          "coverage": null,
+          "write_attempts": 1,
+          "net_files": 1
+        }
+      ],
+      "merged_tasks": 0,
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 7.9764,
+      "error": null,
+      "cost_cny": 0.010565,
+      "requests": 6,
+      "prompt_tokens": 10257,
+      "output_tokens": 1645,
+      "cached_tokens": 6400,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "978eaa4f7a165770a248c81b6f70fb5b501132fb3046f93ba17c4a90e05e9aa3",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 3.6761
+    }
+  ]
+}

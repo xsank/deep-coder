@@ -2,8 +2,31 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from typing import Any
+
+from deep_coder.client import UsageStats, estimate
+from deep_coder.config import Config
+from deep_coder.models import ModelRole
+
+
+def context_allowance(
+    config: Config, usage: UsageStats | None, role: ModelRole, messages: list[dict[str, Any]]
+) -> int:
+    """Soft character allowance for optional context, never a replacement for billing."""
+    headroom = config.model.context_limit - estimate(messages)
+    # Use at most a quarter of the remaining context for automatic excerpts.
+    # One char per token is conservative for mixed CJK/code.
+    cap = max(0, min(8000, headroom // 4))
+    if isinstance(usage, UsageStats) and usage.budget_cny:
+        model = config.model.pro_model if role == ModelRole.PRO else config.model.flash_model
+        rate = usage.estimated_cost(model, 1000, 0)
+        if not rate:
+            return 0
+        cap = min(cap, int(usage.remaining * 250 / rate))
+    return cap
 
 
 def clipped(text: str, limit: int) -> str:
@@ -13,6 +36,41 @@ def clipped(text: str, limit: int) -> str:
     available = limit - len(marker)
     tail = available // 3
     return text[: available - tail] + marker + text[-tail:]
+
+
+def compact_edit_call(call: dict, args: dict) -> dict:
+    """After a successful edit, omit only old text also present in the replacement."""
+    old, new = args.get("old_string"), args.get("new_string")
+    if not isinstance(old, str) or not isinstance(new, str) or len(old) < 640 or old == new:
+        return call
+    # Linear time even for minified files. Keep the full replacement and a little
+    # context on both sides of the original edit, including pure insertions.
+    left = len(os.path.commonprefix((old, new)))
+    right = len(os.path.commonprefix((old[left:][::-1], new[left:][::-1])))
+    start = left - 80 if left > 240 else 0
+    end = len(old) - right + 80 if right > 240 else len(old)
+    if start == 0 and end == len(old):
+        return call
+    before = f"… [同新文本，省略前 {start} 字符] …" if start else ""
+    after = f"… [同新文本，省略后 {len(old) - end} 字符] …" if end < len(old) else ""
+    view = dict(args, old_string=before + old[start:end] + after)
+    arguments = json.dumps(view, ensure_ascii=False, separators=(",", ":"))
+    return dict(call, function=dict(call["function"], arguments=arguments))
+
+
+def dependency_summary(results: list[tuple[str, str]]) -> str:
+    """Keep one bounded copy per distinct result. Never trim the task's own constraints."""
+    if not results:
+        return ""
+    groups: dict[str, list[str]] = {}
+    for name, text in results:
+        if text:
+            groups.setdefault(text, []).append(name)
+    limit = min(1800, 4800 // max(1, len(groups)))
+    return "".join(
+        f"\nCompleted dependency [{clipped(', '.join(ids), 80)}]: {clipped(text, limit)}"
+        for text, ids in groups.items()
+    )
 
 
 def planning_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

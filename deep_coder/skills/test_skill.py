@@ -55,6 +55,9 @@ class TestSkill(Skill):
                 return
             print_info(f"Detected test command: {cmd}")
 
+        if ctx.config.shell_rules.decide(cmd) == "deny":
+            print_error("命令被本机规则拒绝")
+            return
         print_info(f"Running: {cmd}")
         code, stdout, stderr = await self._run_shell(cmd, cwd=ctx.cwd, timeout=300)
         output = (stdout + "\n" + stderr).strip()

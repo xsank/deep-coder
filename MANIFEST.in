@@ -3,6 +3,7 @@ recursive-include doc *.md
 include plugins/vscode/README.md
 include benchmarks/compare.py
 include benchmarks/context_size.py
+include benchmarks/locate.py
 include benchmarks/batch.py
 include benchmarks/patches.py
 include scripts/benchmark_report.py
@@ -21,3 +22,15 @@ include benchmarks/results/0.2.3-dag.json
 include benchmarks/RESULTS-0.2.3-review.md
 include benchmarks/results/0.2.3-review.json
 include benchmarks/results/0.2.3-review-dag.json
+include benchmarks/RESULTS-0.2.4-acceptance.md
+include benchmarks/results/0.2.4-acceptance-real.json
+include benchmarks/results/0.2.4-acceptance-locate.json
+include benchmarks/RESULTS-0.2.4-fix1.md
+include benchmarks/results/0.2.4-fix1-real.json
+include benchmarks/results/0.2.4-fix1-locate.json
+include benchmarks/results/0.2.4-fix1-ts.json
+include benchmarks/RESULTS-0.2.4-fix2.md
+include benchmarks/results/0.2.4-fix2-ts.json
+include benchmarks/RESULTS-0.2.4-fix4.md
+include benchmarks/results/0.2.4-fix3-ts.json
+include benchmarks/results/0.2.4-fix4-ts.json

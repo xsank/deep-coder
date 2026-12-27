@@ -15,9 +15,9 @@ from typing import Any
 
 from deep_coder.agent.acceptance import FollowUp
 from deep_coder.agent.routing import Route
-from deep_coder.agent.task import Plan, TaskStatus
+from deep_coder.agent.task import TASK_FAILURES, Plan, TaskStatus
 from deep_coder.models import ModelRole
-from deep_coder.tools.base import FileSnapshot
+from deep_coder.tools.base import TOOL_ERROR_CODES, FileSnapshot
 from deep_coder.tools.workspace import workspace_path
 
 COMMANDS = {"/checkpoints", "/restore", "/rollback", "/context"}
@@ -41,6 +41,7 @@ class Run:
     check: str = ""
     checking: bool = False
     message: str = ""
+    failure_code: str | None = None
 
     def prepare_resume(self) -> None:
         if self.status == "rolled_back":
@@ -72,7 +73,9 @@ class Run:
                 )
             task.status = TaskStatus.PENDING
             task.result = task.error = None
-            task.tool_errors.clear()
+            task.failure_code = task.coverage = None
+            # Pending read failures require a successful read of the same input.
+            # A resume alone cannot supply that evidence.
             task.resumed = True
             if not task.mutated:
                 task.used_tools.clear()
@@ -85,9 +88,48 @@ class Run:
         )
 
 
+_FILE_ISSUES = {
+    "no_write",
+    "no_net_change",
+    "wrong_target",
+    "missing_target",
+    "protected_target",
+    "snapshot_conflict",
+    "stale_dependency",
+    "inconsistent_files",
+}
+_ROUND_FAILURES = TASK_FAILURES | _FILE_ISSUES | {"task_failed", "check_failed", "file_check"}
+
+
+def _error_counts(counts: dict[str, int]) -> dict[str, int]:
+    if not isinstance(counts, dict) or any(
+        k not in TOOL_ERROR_CODES or type(v) is not int or v < 0 for k, v in counts.items()
+    ):
+        raise ValueError("无效工具错误计数")
+    return counts
+
+
 def _plan(raw: dict[str, Any]) -> Plan:
     plan = Plan.from_dict({"plan": raw["description"], "tasks": raw["tasks"]})
-    plan.diagnostics = raw.get("diagnostics", {})
+    plan.merged_tasks = raw.get("merged_tasks", 0)
+    if type(plan.merged_tasks) is not int or not 0 <= plan.merged_tasks < 64:
+        raise ValueError("无效合并计数")
+    # These fields are exported by exec on restore. Do not copy arbitrary
+    # strings, extra keys or private tool errors into public diagnostics.
+    diag = raw.get("diagnostics", {})
+    counters = {"write_attempts", "unresolved_tool_errors", "net_files", "recovered_reads"}
+    if (
+        not isinstance(diag, dict)
+        or diag.keys() - counters - {"file_issue", "failure_code", "tool_errors", "edit_gap"}
+        or any(type(diag[k]) is not int or diag[k] < 0 for k in counters & diag.keys())
+        or diag.get("file_issue") not in _FILE_ISSUES | {None}
+        or diag.get("failure_code") not in _ROUND_FAILURES | {None}
+        or diag.get("edit_gap", "")
+        not in ("", "没有成功的文件写入", "没有文件净变化", "修改未命中目标文件")
+    ):
+        raise ValueError("无效的轮次诊断")
+    _error_counts(diag.get("tool_errors", {}))
+    plan.diagnostics = diag
     plan.snapshot_end = raw.get("snapshot_end")
     plan.check_passed = raw.get("check_passed")
     if plan.snapshot_end is not None and (
@@ -97,7 +139,21 @@ def _plan(raw: dict[str, Any]) -> Plan:
     if plan.check_passed is not None and not isinstance(plan.check_passed, bool):
         raise ValueError("无效检查状态")
     for t, saved in zip(plan.tasks, raw["tasks"]):
+        t.tool_error_counts = _error_counts(saved.get("tool_error_counts", {}))
+        t.recovered_reads = saved.get("recovered_reads", 0)
+        if type(t.recovered_reads) is not int or t.recovered_reads < 0:
+            raise ValueError("无效的探查计数")
+        t.failure_code = saved.get("failure_code")
+        t.coverage = saved.get("coverage")
+        if (
+            t.failure_code is not None
+            and t.failure_code not in TASK_FAILURES
+            or t.coverage not in (None, "dependency", "duplicate")
+        ):
+            raise ValueError("无效的任务诊断")
         t.write_attempts = saved.get("write_attempts", 0)
+        if type(t.write_attempts) is not int or t.write_attempts < 0:
+            raise ValueError("无效的写入计数")
         for key in (
             "retry_count",
             "evidence",
@@ -186,9 +242,36 @@ class Checkpoints:
             raw["previous"] = [_plan(p) for p in raw["previous"]]
             raw["followups"] = [FollowUp(**item) for item in raw.get("followups", [])]
             route = raw["route"]
+            paths = route.get("edit_paths", [])
+            if route["shortcut"] == "rename":
+                if not (
+                    isinstance(paths, list)
+                    and 2 <= len(paths) <= 4
+                    and all(
+                        isinstance(p, str)
+                        and p
+                        and self.root / p == workspace_path(self.root, p)
+                        and not Path(p).is_absolute()
+                        for p in paths
+                    )
+                    and len(set(paths)) == len(paths)
+                    and not route["target"]
+                ):
+                    raise ValueError("无效的改名范围")
+            elif paths:
+                raise ValueError("无效的改名范围")
+            route["edit_paths"] = tuple(paths)
             for role in ("planner", "executor", "reviewer"):
                 route[role] = ModelRole(route[role])
             raw["route"] = Route(**route)
+            if paths:
+                first = (raw["previous"] or [plan])[0]
+                original = raw["route"].local_plan(raw["request"])
+                if (
+                    len(first.tasks) != 1
+                    or first.tasks[0].description != original.tasks[0].description
+                ):
+                    raise ValueError("改名范围与原始计划不一致")
             if raw["route"].shortcut:
                 if len(plan.tasks) != 1:
                     raise ValueError("无效任务范围")

@@ -126,8 +126,18 @@ def test_regrade_is_independent_and_rejects_tamper(tmp_path, run, monkeypatch):
     assert r["summary"]["auto"]["followup_reasons"] == {}
     assert r["summary"]["auto"]["no_progress_stops"] == 0
     assert r["trials"][0]["rounds"] == [
-        {"write_attempts": 2, "unresolved_tool_errors": 0, "net_files": 2, "edit_gap": ""}
+        {
+            "write_attempts": 2,
+            "unresolved_tool_errors": 0,
+            "net_files": 2,
+            "edit_gap": "",
+            "failure_code": None,
+            "file_issue": None,
+            "tool_errors": {},
+        }
     ]
+    assert r["summary"]["auto"]["file_issues"] == r["summary"]["auto"]["tool_errors"] == {}
+    assert r["summary"]["auto"]["repeated_tool_stops"] == 0
     folder = tmp_path / "runs/abc"
     patch = folder / "rename-auto-1.patch"
     assert "--- a/app.py" in patch.read_text()
@@ -277,3 +287,90 @@ def test_insufficient_budget_skips_preflight_and_inference(run, monkeypatch):
         code=3,
     )
     assert data["pending"] == 1 and data["new_cost_cny"] == 0
+
+
+def test_locate_replay_and_no_target_in_request(tmp_path, run, monkeypatch):
+    from benchmarks import locate
+
+    original = compare.Orchestrator.process
+    seen = []
+
+    async def observe(self, prompt, *a, **kw):
+        assert "文件为" not in prompt
+        assert all(name not in prompt for _, files in locate.CASES.values() for name in files)
+        seen.append(prompt)
+        return await original(self, prompt, *a, **kw)
+
+    monkeypatch.setattr(compare.Orchestrator, "process", observe)
+    r = run("--suite", "locate", "--variants", "auto", "--run-id", "blind")
+    assert len(seen) == 3 and r["verifier"] == "reference-only" and r["mode"] == "replay"
+    assert [t["case"] for t in r["trials"]] == ["go", "java", "typescript"]
+    assert r["summary"]["auto"]["symbol_hit_rate"] == 1
+    assert r["summary"]["auto"]["exact_files_rate"] == 1
+    assert r["summary"]["auto"]["failure_reasons"] == {}
+    assert r["summary"]["auto"]["task_failures"] == {}
+    assert r["summary"]["auto"]["covered_tasks"] == 0
+    assert r["summary"]["auto"]["merged_tasks"] == 0
+    assert len(r["trials"][-1]["task_outcomes"]) == 1
+    assert r["trials"][-1]["task_outcomes"][0]["write_attempts"] == 2
+    assert r["trials"][-1]["failure_code"] is None
+    for t in r["trials"]:
+        assert t["passed"] and t["cost_cny"] is None
+        assert t["localization"] == dict(symbol_hit=True, exact_files=True)
+    assert set(r["trials"][-1]["net_changes"]) == {"keys.ts", "route.ts"}
+    assert run("--resume", "blind")["new_cost_cny"] == 0 and len(seen) == 3
+
+
+def test_locate_requires_all_requested_images_and_denies_fixture_tampering(run, monkeypatch):
+    from benchmarks import locate
+
+    proc = compare.subprocess.run
+
+    def inspect(cmd, *a, **kw):
+        if cmd[0] == "docker":
+            assert cmd[1:3] == ["image", "inspect"]
+            return compare.subprocess.CompletedProcess(cmd, int("golang" in cmd[3]), "test-image")
+        return proc(cmd, *a, **kw)
+
+    monkeypatch.setattr(compare.subprocess, "run", inspect)
+    opts = ["--suite", "locate", "--variants", "auto", "--live"]
+    assert not run(*opts, "--dry-run")["docker_ready"]
+    assert run(*opts, "--cases", "typescript", "--dry-run")["docker_ready"]
+    with pytest.raises(SystemExit):
+        run(*opts, "--cases", "go")
+    files = locate.CASES["java"][1]
+    candidate = {k: v[1] for k, v in files.items()}
+    candidate["Balance.java"] += " // other change"
+    assert not locate.verify("java", candidate, docker=True)
+    assert not locate.verify("java", None, docker=False)
+
+
+def test_locate_grading_isolated_even_on_regrade(run, monkeypatch):
+    from benchmarks import locate
+
+    run("--suite", "locate", "--cases", "typescript", "--variants", "auto", "--run-id", "ts")
+    proc = compare.subprocess.run
+    calls = []
+
+    def fake(cmd, *a, **kw):
+        if cmd[0] != "docker":
+            return proc(cmd, *a, **kw)
+        if cmd[1] == "image":
+            return compare.subprocess.CompletedProcess(cmd, 0, "test-image")
+        assert cmd[1] == "run"
+        assert {
+            "--network=none",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--pull=never",
+            "--user=65534:65534",
+            locate.IMAGES["typescript"],
+        } <= set(cmd)
+        assert "--volume" not in cmd
+        calls.append(cmd)
+        return compare.subprocess.CompletedProcess(cmd, 1 if len(calls) == 1 else 42)
+
+    monkeypatch.setattr(compare.subprocess, "run", fake)
+    monkeypatch.setattr(compare, "DeepSeekClient", lambda *_: pytest.fail("no model on regrade"))
+    result = run("--regrade", "ts")
+    assert result["verifier"] == "docker" and len(calls) == 3 and result["new_cost_cny"] == 0

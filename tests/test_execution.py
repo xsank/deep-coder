@@ -73,6 +73,7 @@ def test_exec_report_and_restore(run, capsys):
     assert row["model_strategy"] == "economy"
     again = run(options=["--resume", row["checkpoint_id"]], task=None)
     assert again["cached"] and not again["cost_cny"] and not again["history_saved"]
+    assert again["rounds"] == row["rounds"] and row["rounds"][0]["file_issue"] is None
     assert len(history()) == 1
     assert "sample.py" not in json.dumps(history()) and "fake-secret" not in json.dumps(history())
     assert execution.main(["stats", "--days", "1", "--format", "json"]) == 0
@@ -208,3 +209,44 @@ def test_followup_labels_export_without_reviewer_text(run):
     ]
     assert "private detail" not in json.dumps(row)
     assert "private detail" not in json.dumps(history())
+
+
+def test_interactive_allow_rule_does_not_grant_unattended_shell(run):
+    cfg = Config()
+    cfg.shell_rules.allow = ["echo ok"]
+    opts = ["--verify", "echo check"]
+    cmd = call("exec_shell", command="echo ok")
+    row = run(one_task("x"), cmd, options=opts, cfg=cfg, code=6)
+    assert not row["reported"] and row["status"] == "approval_required"
+    cfg = Config()
+    cfg.shell_rules.ask = ["echo *"]
+    row = run(one_task("x"), cmd, options=["--allow-shell"], cfg=cfg, code=6)
+    assert row["status"] == "approval_required"
+
+
+def test_exec_redacted_task_and_failure_counters(run, capsys):
+    from tests.test_agent_integration import block
+
+    secret = "opaque-caller"
+    plan = block(dict(plan="更新", tasks=[dict(id=secret, description="修改 sample.py")]))
+    row = run(
+        plan, "未修改", COMPLETE, task="修复 sample.py 中的异常", options=["--allow-write"], code=5
+    )
+    assert row["failure_code"] == "no_write"
+    assert row["rounds"][0]["failure_code"] == row["rounds"][0]["file_issue"] == "no_write"
+    assert secret not in json.dumps(row["rounds"])
+    assert row["task_outcomes"] == [
+        dict(
+            round=1,
+            index=1,
+            status="failed",
+            failure_code="no_task_change",
+            coverage=None,
+            write_attempts=0,
+            net_files=0,
+        )
+    ]
+    assert secret not in json.dumps(row["task_outcomes"])
+    assert secret not in json.dumps(history())
+    assert execution.main(["stats", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["total"]["failure_reasons"] == {"no_write": 1}

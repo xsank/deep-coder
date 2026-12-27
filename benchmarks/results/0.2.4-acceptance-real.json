@@ -1,0 +1,160 @@
+{
+  "run_id": "v024-3v6cwtik-real",
+  "mode": "live",
+  "suite": "real",
+  "jobs": 1,
+  "verifier": "docker",
+  "regraded": false,
+  "budget_per_trial": 0.08,
+  "total_budget": 0.16,
+  "spent_cny": 0.03457232,
+  "new_cost_cny": 0.03457232,
+  "uncertain_cny": 0.0,
+  "pending": 0,
+  "cached": 0,
+  "config": {
+    "suite": "real",
+    "variants": [
+      "auto"
+    ],
+    "repeat": 1,
+    "budget": 0.08,
+    "timeout": 240,
+    "docker": false,
+    "cases": [
+      "dag",
+      "retry"
+    ],
+    "baseline": "7c19de3482fb51579e5bac99b502487d5fd844207c1bf7c0f80bffab67002e4d",
+    "implementation": "2ea5bff2666777665fdc38adb5db4453ccb96e4c035eab15cb5103e245f89372",
+    "live": true,
+    "verifier": "docker",
+    "image": "sha256:466c0182639be3c46be2bd95edae0a22e92ff39913aeca0fc8b6c1b22942dccb",
+    "off_peak_dates": [],
+    "models": {
+      "pro_model": "deepseek-v4-pro",
+      "flash_model": "deepseek-flash",
+      "max_tokens": 16384,
+      "temperature": 0.0,
+      "reasoning_effort": "high",
+      "context_limit": 900000
+    }
+  },
+  "summary": {
+    "auto": {
+      "runs": 2,
+      "followup_reasons": {},
+      "no_progress_stops": 0,
+      "first_round_completed": 2,
+      "first_round_completion_rate": 1.0,
+      "review_repairs": 0,
+      "verified": 2,
+      "unverified": 0,
+      "passed": 2,
+      "completed": 2,
+      "pass_rate": 1.0,
+      "completion_rate": 1.0,
+      "reported": 2,
+      "passed_unreported": 0,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "statuses": {
+        "complete": 2
+      },
+      "p50": 13.607299999999999,
+      "p95": 16.2538,
+      "mean_seconds": 13.607299999999999,
+      "total_cny": 0.03457232,
+      "requests": 12,
+      "mean_cny": 0.01728616,
+      "cny_per_completed": 0.01728616,
+      "cny_per_pass": 0.01728616,
+      "pro_requests": 0,
+      "flash_requests": 12,
+      "prompt_tokens": 25384,
+      "output_tokens": 6123,
+      "cached_tokens": 15616,
+      "pro_request_rate": 0.0,
+      "cache_hit_rate": 0.615190671289001
+    }
+  },
+  "trials": [
+    {
+      "case": "dag",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00863 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 16.2538,
+      "error": null,
+      "cost_cny": 0.021260639999999997,
+      "requests": 6,
+      "prompt_tokens": 14460,
+      "output_tokens": 3864,
+      "cached_tokens": 8832,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "7d01c56c9f7195d8f5f50ce170117b34f3470cc0b9146e6d66bd43efbbab9716",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 2.6196
+    },
+    {
+      "case": "retry",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00862 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "task.py"
+      ],
+      "reported": true,
+      "seconds": 10.9608,
+      "error": null,
+      "cost_cny": 0.01331168,
+      "requests": 6,
+      "prompt_tokens": 10924,
+      "output_tokens": 2259,
+      "cached_tokens": 6784,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "repeat": 1,
+      "patch_sha256": "978eaa4f7a165770a248c81b6f70fb5b501132fb3046f93ba17c4a90e05e9aa3",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.317
+    }
+  ]
+}

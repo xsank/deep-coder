@@ -421,7 +421,15 @@ async def test_edit_diagnostics_count_attempts_without_recording_content():
     o = agent(PLAN, missing, "failed", COMPLETE)
     await o.process(REQUEST)
     assert o.last_rounds == [
-        dict(write_attempts=1, unresolved_tool_errors=1, net_files=0, edit_gap="没有成功的文件写入")
+        dict(
+            write_attempts=1,
+            unresolved_tool_errors=1,
+            net_files=0,
+            edit_gap="没有成功的文件写入",
+            failure_code="tool_error",
+            file_issue="no_write",
+            tool_errors={"edit_mismatch": 1},
+        )
     ]
 
 

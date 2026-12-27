@@ -10,9 +10,11 @@ Deep Coder 是一款面向中文开发者的终端编程助手，提供配套的
 
 默认直连 `https://api.deepseek.com`。根据本地规则判断任务复杂度，自动选择 `deepseek-flash` 或 `deepseek-v4-pro`。Python 依赖 `openai` 负责兼容协议通信，无需 OpenAI 账号或海外模型。默认关闭联网搜索、抓取和文件上传。运行模型仍需要网络和 DeepSeek API Key。
 
+**0.2.4** 支持按符号定位源码、检查跨文件改名和[配置命令授权](doc/configuration.md)。可在本地运行[多语言定位评测](doc/benchmark.md)。
+
 ## 快速开始
 
-从 [GitHub Releases 下载稳定版 0.2.3](https://github.com/xsank/deep-coder/releases/tag/v0.2.3)，选择对应系统的独立程序，解压并加入 `PATH`。日常使用无需 Docker。也可在 Python 3.10+ 虚拟环境中从源码安装，运行 `python -m pip install .`。
+从 [GitHub Releases 下载稳定版 0.2.4](https://github.com/xsank/deep-coder/releases/tag/v0.2.4)，选择对应系统的独立程序，解压并加入 `PATH`。日常使用无需 Docker。也可在 Python 3.10+ 虚拟环境中从源码安装，运行 `python -m pip install .`。
 
 从 [DeepSeek 开放平台](https://platform.deepseek.com/) 获取密钥。在可信项目根目录使用 Bash 运行以下命令。已配置密钥可跳过前两行。
 
@@ -41,9 +43,9 @@ deep-coder
 | 在脚本中运行并统计费用 | [无交互执行与报告](doc/automation.md) |
 | 本地开发、复现评测和复评补丁 | [开发与评测](doc/benchmark.md) |
 
-[0.2.3 变更记录](CHANGELOG.md) · [付费验收报告](benchmarks/RESULTS-0.2.3-review.md)
+[版本记录](CHANGELOG.md) · [0.2.4 付费验收报告](benchmarks/RESULTS-0.2.4-fix4.md)
 
-DAG 与 Retry 两道题共 6 次试验，均首轮交付并通过独立复评，估算合计 ¥0.12956。
+最终复验对同一道 TypeScript 跨文件改名题独立执行 3 次，均首轮交付并通过隔离复评，估算合计 ¥0.01932。报告同时列出此前的漏报、修复和预算差异。
 
 ## 历史实测与复现
 

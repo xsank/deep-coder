@@ -38,9 +38,58 @@ python -m benchmarks.context_size
 
 ## 付费对照记录
 
+[0.2.4 第三、四轮跨文件改名复验](../benchmarks/RESULTS-0.2.4-fix4.md)记录了同一道 TypeScript 题的两批实测。第三轮首轮交付 2/3，第四轮 3/3，补丁复评合计 6/6。第四轮没有工具失败、补做或 Pro 升级，平均耗时 6.05 秒，两批合计估算 ¥0.10750。第四轮收紧了单次预算，样本只覆盖这道题。
+
+[0.2.4 第二轮修复后 TypeScript 付费验证](../benchmarks/RESULTS-0.2.4-fix2.md)重复执行同一题三次，补丁复评和补充类型检查均为 3/3，完整交付 0/3，合计估算 ¥0.10368。三次文件校验均未发现异常，读取工具错误阻塞了交付。本轮未达发布目标。
+
+[0.2.4 修复版付费复验](../benchmarks/RESULTS-0.2.4-fix1.md)覆盖五题七次执行。补丁复评 7/7，完整交付 5/7，费用估算 ¥0.15631。TypeScript 三次补丁相同，其中两次漏报。之后在离线回放中复现并修复了一种文件目标误判，新增逐轮错误分类和连续失败停止条件。该次付费记录不能确认漏报的具体触发条件，也不能代表后续修复的实测结果。
+
+[0.2.4 开发版首次付费验收](../benchmarks/RESULTS-0.2.4-acceptance.md)在重叠任务修复前执行。五份补丁全部通过复评，完整交付 4/5，费用估算 ¥0.06267。TypeScript 题漏报一次。修复后用原补丁分别离线模拟单任务、拆分和重叠执行，三种计划都能通过复核。这是离线验证，实测结果仍为 4/5。原批次缺少子任务级诊断，无法确定实测中的具体原因。
+
 [0.2.3 复核改进后的付费验收](../benchmarks/RESULTS-0.2.3-review.md)覆盖 DAG 和 Retry 两道题。主对照 4 次、Auto DAG 补测 2 次，均首轮交付且通过独立复评。与[改进前的同组试验](../benchmarks/RESULTS-0.2.3-acceptance.md)相比，完整交付从 5/6 增至 6/6，估算费用从 ¥0.16276 降至 ¥0.12956。最后一次补测需要更正一次验收格式。真实调用未触发重复补做，提前停止仅在离线回放中验证。
 
 [0.2.2 小规模付费验收](../benchmarks/RESULTS-0.2.2-acceptance.md)覆盖 DAG 和 Retry 两道题。复测中 Auto 完整交付 2/2，固定 Flash 交付 1/2，四次试验共计约 ¥0.1489，未出现误报完成。可用 `deep-coder stats --report benchmarks/results/0.2.2-p0.json` 复算。
+
+### 0.2.4 开发版离线检查
+
+两版在同一份 0.2.3 源码上生成仓库地图。六条手选查询中，预期文件排在第一位的次数从 2/6 增至 6/6。地图合计从 9537 字节变为 6892 字节。四条中文查询覆盖本次新增的术语，样本用于回归检查。单独搜索 `validate_changes` 时地图反而变长，因为纳入了更多调用方。
+
+另一组 12 道历史题使用 `python -m benchmarks.context_size` 固定回放。0.2.3 和本轮修复前各 50 次模拟请求，均为 285,187 字节。修复后同样 50 次请求共 229,715 字节，减少 19.5%。其中 Worker 输入从 228,567 降至 173,095 字节，规划和复核分别保持 25,581、31,039 字节。回放使用整段旧源码及新源码模拟替换，适合观察重复文本压缩。真实小范围编辑收益可能更低，这些数字不能推断线上 Token 或费用变化。
+
+<details>
+<summary>在本地 Git 仓库复现六条查询</summary>
+
+```bash
+base=$(mktemp -d)
+git archive v0.2.3 | tar -x -C "$base"
+for impl in "$base" "$PWD"; do
+  (cd "$impl" && python - "$base" <<'MAP_PROBE'
+import sys
+from pathlib import Path
+from deep_coder.repo_map import RepositoryContext
+
+repo = RepositoryContext(Path(sys.argv[1]))
+size = hits = 0
+for query, target in [
+    ("优化检查点和恢复", "deep_coder/agent/checkpoints.py"),
+    ("优化任务验收", "deep_coder/agent/acceptance.py"),
+    ("调整模型路由", "deep_coder/agent/routing.py"),
+    ("优化配置读取", "deep_coder/config.py"),
+    ("修复 validate_changes 对目标文件的判断", "deep_coder/agent/acceptance.py"),
+    ("修改 worker.py 的执行流程", "deep_coder/agent/worker.py"),
+]:
+    view = repo.render(query, False)
+    first = view.splitlines()[1].split()[0]
+    hits += first == target
+    size += len(view.encode())
+    print(query, first, len(view.encode()))
+print(hits, size)
+MAP_PROBE
+  )
+done
+```
+
+</details>
 
 ## 运行评测
 
@@ -51,6 +100,27 @@ python -m benchmarks.context_size
 `--variants` 可选 `auto` 自适应、`flash` 全 Flash、`pro` 全 Pro、`mixed` 混合单 Worker、`parallel` 混合并行（最多五个 Worker）。混合策略使用 Pro 规划与复核、Flash 执行。固定对照组关闭本地快速计划、自动升级和无进展提前停止。省略时运行全部五组。
 
 默认 `smoke` 组每轮包含单文件修复、跨文件重命名、独立多文件修改。使用临时目录与文件工具，检查预期文件集合和 Python 语法树，不执行生成的代码。输出错误数、通过率、已通过但未报告完成次数、误报完成次数、P50/P95 和包含失败费用的每成功任务成本。`passed` 表示文件集合和语法树正确，`reported` 表示 Agent 报告完成，`completed` 同时满足两项。`cny_per_completed` 将该策略所有试验的总费用除以 `completed`，分母为零时返回 `null`。每次试验的 `route` 记录各阶段的模型。默认回放只验证软件流程。三个受控样例不足以推断真实项目的成功率或成本优势。
+
+### 多语言定位评测
+
+`--suite locate` 包含三道小型受控题。题面只给行为和符号，不写目标文件名。每个工作区都有干扰文件。Go 修复分页边界，Java 在两个同名方法中定位额度计算，TypeScript 重命名导出函数并同步更新调用方。题目和判分程序见 [locate.py](../benchmarks/locate.py)。
+
+```bash
+# 仅回放参考答案，无需 Docker 或 API Key
+python benchmarks/compare.py --suite locate --variants auto
+
+# 隔离运行参考补丁，再从初始代码重新应用已保存的补丁
+python benchmarks/compare.py --suite locate --variants auto --docker --run-id locate-demo
+python benchmarks/compare.py --regrade locate-demo
+
+# 只预检三道付费试验的预算和环境，不调用模型
+python benchmarks/compare.py --suite locate --variants auto --live --dry-run \
+  --budget 0.08 --total-budget 0.24
+```
+
+- 默认回放会向模拟的规划器提供目标文件。无 Docker 时只比对参考文本。`--docker`、`--live` 实测和 `--regrade` 复评使用本地镜像 `golang:1.22`、`maven:3.9.9-eclipse-temurin-21` 和 `node:22-bookworm-slim`，不会自动拉取。可用 `--cases typescript` 只运行指定题目。请使用支持 `--experimental-strip-types` 的 Node 22 镜像。
+- 判分先确认初始代码失败、参考修复通过，然后在新容器中检查候选实现。要求保留干扰文件。Go 和 Java 会编译执行，TypeScript 通过 Node 去除类型标注后验证行为，不执行完整类型检查。
+- 逐题 `localization.symbol_hit` 记录本地索引是否从题面唯一命中目标之一。`localization.exact_files` 记录实际净修改文件集合是否与参考集合相同。策略汇总分别给出 `symbol_hit_rate` 和 `exact_files_rate`。这两项独立于行为测试。只有 `--live` 实测可用于评价模型交付率和费用，三道题不能代表大型项目。
 
 ### 评测批次、缓存和补丁复评
 
@@ -77,7 +147,9 @@ python benchmarks/compare.py --live --suite real --variants auto flash \
 - 恢复付费批次需显式运行 `python benchmarks/compare.py --live --resume 批次ID --total-budget 2.00`。这里的 2 元包含之前的费用。已判分的题目会跳过，已保存补丁的题目只补判分。没有生成补丁的中断题从头尝试。续跑需保持题面、代码和评测参数一致，可调整 `--jobs`。
 - JSON 策略汇总中的 `first_round_completion_rate` 表示首轮即有净修改、Agent 报告完成且独立判分通过的试验占比。一轮允许多次工具调用。`review_repairs` 统计验收格式纠正次数。缺少记录时指标为 `null`。
 - `followup_reasons` 按模型给出的原因统计补做请求，`no_progress_stops` 统计因补做没有新进展而停止的次数。逐题 `followups` 可对照[运行时问题和决策](acceptance.md)。使用 `deep-coder stats --report 路径 --format json` 复算。历史报告若缺少这些记录，对应汇总为 `null`。
+- `failure_reasons` 和 `task_failures` 分别汇总请求和子任务的失败类别。`covered_tasks` 统计复用前序证据的节点，`merged_tasks` 统计规划阶段合并数。旧报告缺少对应数据时省略这些汇总。字段含义见[任务验收](acceptance.md)。
 - 逐题报告的 `rounds` 记录每轮文件写入尝试次数、未解决的工具错误数、截至该轮的净变更文件数和缺少修改的原因。这些计数不包含文件正文。旧报告可能没有此字段。
+- 新报告还记录当轮 `failure_code`、`file_issue` 与 `tool_errors`。用 `stats --report ... --format json` 可查看按轮次汇总的 `file_issues`、按失败调用汇总的 `tool_errors`，以及触发 `repeated_tool_error` 的轮次数 `repeated_tool_stops`。旧轮次缺少分类时省略这三项。
 - `--cache` 跨批次复用相同代码、提示、题目、模型、预算和判分环境下的结果。`--repeat` 大于 1 时自动跳过缓存。报告中的 `spent_cny` 为批次累计估算，`new_cost_cny` 为本次新增费用，`uncertain_cny` 为保留的未确认额度。策略汇总保留缓存样本的历史成本与用时，便于复算。
 - `--regrade` 从初始源码重新应用补丁并独立判分，生成 `regrade.json` 和 `regrade.md`，保留原报告。`real` 复评需要 Docker 和本地 `python:3.11-slim` 镜像，`smoke` 仅比较 AST。0.2.1 的历史结果没有保存补丁，只可重新汇总。`--cases dag retry` 可指定题目。
 

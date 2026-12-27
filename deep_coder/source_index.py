@@ -8,6 +8,8 @@ from pathlib import PurePosixPath
 
 LANGUAGES = {".go", ".java", ".ts", ".tsx", ".js", ".jsx"}
 
+SOURCE_SUFFIXES = LANGUAGES | {".py", ".pyi", ".rs", ".cpp", ".h", ".c"}
+
 # Keep strings as single tokens for imports. Delimiters in literals and comments
 # must not participate in matching a declaration's body.
 _TOKEN = re.compile(
@@ -28,6 +30,9 @@ class Entry:
     imports: set[str] = field(default_factory=set)
     ambiguous: set[str] = field(default_factory=set)
     package: str = ""
+    # Only static names. The index never stores complete source files.
+    exports: set[str] = field(default_factory=set)
+    named_imports: dict[str, set[str]] = field(default_factory=dict)
 
     def add(self, name: str, start: int, end: int) -> None:
         if name in self.symbols:
@@ -70,6 +75,18 @@ def scan(text: str, suffix: str, stamp: tuple[int, ...]) -> Entry:
     size = len(t)
     t.extend([""] * 3)
 
+    def named(i: int, *, exporting: bool = False) -> set[str]:
+        names = set()
+        for j in range(i + 1, pairs.get(i, i)):
+            if t[j - 1] not in ("{", ","):
+                continue
+            k = j + int(t[j] == "type" and _IDENTIFIER.fullmatch(t[j + 1]) is not None)
+            if exporting and t[k + 1] == "as":
+                k += 2
+            if _IDENTIFIER.fullmatch(t[k]):
+                names.add(t[k])
+        return names
+
     def imports(i: int) -> int:
         if go:
             i += 1
@@ -79,7 +96,12 @@ def scan(text: str, suffix: str, stamp: tuple[int, ...]) -> Entry:
                     entry.imports.add(tok[1:-1].split("/")[-1])
             return end + 1
         i += 1
+        bindings: set[str] = set()
         while i < size and t[i] != ";":
+            if js and t[i] == "{" and i in pairs:
+                bindings = named(i)
+                i = pairs[i] + 1
+                continue
             if java and _IDENTIFIER.fullmatch(t[i]) and t[i] != "static":
                 if t[i + 1] == ";" or t[i][0].isupper():
                     entry.imports.add(t[i])
@@ -89,6 +111,8 @@ def scan(text: str, suffix: str, stamp: tuple[int, ...]) -> Entry:
                 if path.suffix in LANGUAGES:
                     module = module[: -len(path.suffix)]
                 entry.imports.add(module)
+                if bindings:
+                    entry.named_imports.setdefault(module, set()).update(bindings)
                 return i + 1
             i += 1
         return i + 1
@@ -124,6 +148,11 @@ def scan(text: str, suffix: str, stamp: tuple[int, ...]) -> Entry:
             if not prefix and word == "import" and (not js or t[i + 1] != "("):
                 i = start = imports(i)
                 continue
+            if js and not prefix and word == "export":
+                if t[i + 1] == "{":
+                    entry.exports.update(named(i + 1, exporting=True))
+                elif t[i + 1] == "*":
+                    entry.exports.add("*")
             if go and word == "package":
                 entry.package = t[i + 1]
                 i = start = i + 2
@@ -177,6 +206,8 @@ def scan(text: str, suffix: str, stamp: tuple[int, ...]) -> Entry:
             end = end_of_decl(name, stop)
             symbol = owner + t[name]
             entry.add(symbol, lines[start], lines[end])
+            if js and not owner and "export" in t[start:i] and "default" not in t[start:i]:
+                entry.exports.add(symbol)
             if container and depth < 8 and t[end] == "}":
                 opening = next((k for k in range(name, end) if pairs.get(k) == end), None)
                 if opening is not None:

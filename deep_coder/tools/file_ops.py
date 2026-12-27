@@ -53,9 +53,9 @@ class ReadFileTool(Tool):
     ) -> ToolResult:
         path = Path(file_path).expanduser().resolve()
         if not path.exists():
-            return ToolResult.error(f"File not found: {path}")
+            return ToolResult.error(f"File not found: {path}", "not_found")
         if not path.is_file():
-            return ToolResult.error(f"Not a file: {path}")
+            return ToolResult.error(f"Not a file: {path}", "wrong_file_type")
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
             lines = content.splitlines()
@@ -173,19 +173,23 @@ class EditFileTool(Tool):
     ) -> ToolResult:
         path = Path(file_path).expanduser().resolve()
         if not path.exists():
-            return ToolResult.error(f"File not found: {path}")
+            return ToolResult.error(f"File not found: {path}", "not_found")
         try:
             content = path.read_text(encoding="utf-8")
             if not old_string:
-                return ToolResult.error("old_string cannot be empty. Use a unique match.")
+                return ToolResult.error(
+                    "old_string cannot be empty. Use a unique match.", "invalid_arguments"
+                )
             count = content.count(old_string)
             if count == 0:
                 return ToolResult.error(
-                    f"old_string not found in {path}." + _edit_hint(content, old_string)
+                    f"old_string not found in {path}." + _edit_hint(content, old_string),
+                    "edit_mismatch",
                 )
             if count > 1 and not replace_all:
                 return ToolResult.error(
-                    f"old_string found {count} times." + _edit_hint(content, old_string)
+                    f"old_string found {count} times." + _edit_hint(content, old_string),
+                    "edit_ambiguous",
                 )
             if replace_all:
                 new_content = content.replace(old_string, new_string)
@@ -229,9 +233,9 @@ class ListFilesTool(Tool):
     async def execute(self, path: str = ".", pattern: str = "*", **_: Any) -> ToolResult:
         dir_path = Path(path).expanduser().resolve()
         if not dir_path.exists():
-            return ToolResult.error(f"Directory not found: {dir_path}")
+            return ToolResult.error(f"Directory not found: {dir_path}", "not_found")
         if not dir_path.is_dir():
-            return ToolResult.error(f"Not a directory: {dir_path}")
+            return ToolResult.error(f"Not a directory: {dir_path}", "wrong_file_type")
         try:
             files = sorted(f for f in dir_path.glob(pattern) if visible(dir_path, f))
             entries = []
@@ -272,7 +276,7 @@ class DeleteFileTool(Tool):
     async def execute(self, file_path: str, **_: Any) -> ToolResult:
         path = Path(file_path).expanduser().resolve()
         if not path.exists():
-            return ToolResult.error(f"Path not found: {path}")
+            return ToolResult.error(f"Path not found: {path}", "not_found")
         try:
             if path.is_file() or path.is_symlink():
                 path.unlink()
@@ -321,7 +325,7 @@ class MoveFileTool(Tool):
         src = Path(source).expanduser().resolve()
         dst = Path(destination).expanduser().resolve()
         if not src.exists():
-            return ToolResult.error(f"Source not found: {src}")
+            return ToolResult.error(f"Source not found: {src}", "not_found")
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(dst))
@@ -382,7 +386,7 @@ class MultiEditFileTool(Tool):
     ) -> ToolResult:
         path = Path(file_path).expanduser().resolve()
         if not path.exists():
-            return ToolResult.error(f"File not found: {path}")
+            return ToolResult.error(f"File not found: {path}", "not_found")
         try:
             content = path.read_text(encoding="utf-8")
         except Exception as e:
@@ -398,7 +402,8 @@ class MultiEditFileTool(Tool):
             return ToolResult.error(
                 f"old_string not found for edit(s) #{', #'.join(str(n) for n in missing)}. "
                 "No changes applied."
-                + _edit_hint(content, edits[missing[0] - 1].get("old_string", ""))
+                + _edit_hint(content, edits[missing[0] - 1].get("old_string", "")),
+                "edit_mismatch",
             )
 
         applied = 0
@@ -410,7 +415,8 @@ class MultiEditFileTool(Tool):
                 return ToolResult.error(
                     f"old_string found {count} times (edit #{applied + 1}). "
                     "Provide more context to make it unique. No changes applied."
-                    + _edit_hint(content, old)
+                    + _edit_hint(content, old),
+                    "edit_ambiguous",
                 )
             content = content.replace(old, new, 1)
             applied += 1
@@ -465,7 +471,7 @@ class InsertTextTool(Tool):
     ) -> ToolResult:
         path = Path(file_path).expanduser().resolve()
         if not path.exists():
-            return ToolResult.error(f"File not found: {path}")
+            return ToolResult.error(f"File not found: {path}", "not_found")
         try:
             existing = path.read_text(encoding="utf-8")
             lines = existing.splitlines(keepends=True)

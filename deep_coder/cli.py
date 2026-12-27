@@ -551,6 +551,9 @@ async def _prompt_loop(config: Config, client: DeepSeekClient) -> None:
                 continue
             shell_cmd = text[1:].strip()
             if shell_cmd:
+                if config.shell_rules.decide(shell_cmd) == "deny":
+                    print_error("命令被本机规则拒绝")
+                    continue
                 await _run_shell_command(shell_cmd)
             else:
                 print_warning("Usage: ! <command>  (e.g. ! ls -la)")

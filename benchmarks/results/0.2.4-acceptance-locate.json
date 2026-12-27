@@ -1,0 +1,218 @@
+{
+  "run_id": "v024-3v6cwtik-locate",
+  "mode": "live",
+  "suite": "locate",
+  "jobs": 1,
+  "verifier": "docker",
+  "regraded": false,
+  "budget_per_trial": 0.08,
+  "total_budget": 0.24,
+  "spent_cny": 0.02809424,
+  "new_cost_cny": 0.02809424,
+  "uncertain_cny": 0.0,
+  "pending": 0,
+  "cached": 0,
+  "config": {
+    "suite": "locate",
+    "variants": [
+      "auto"
+    ],
+    "repeat": 1,
+    "budget": 0.08,
+    "timeout": 240,
+    "docker": false,
+    "cases": [
+      "go",
+      "java",
+      "typescript"
+    ],
+    "baseline": "fdead061e465de184ab7a8170bd76ef39e0a11e8cba38a7473f5afac1c3fb966",
+    "implementation": "2ea5bff2666777665fdc38adb5db4453ccb96e4c035eab15cb5103e245f89372",
+    "live": true,
+    "verifier": "docker",
+    "image": {
+      "golang:1.22": "sha256:11584b1661cc10a6e3798741c5a1b4476eefc62602af5b71ba266a7c2b4e3565",
+      "maven:3.9.9-eclipse-temurin-21": "sha256:4efe8769cc3208b00c72c06813da9e4f65da0007a474645e1e9ff3f8e59fbf5b",
+      "node:22-bookworm-slim": "sha256:98e6ef9c5dee87d59cef96a25b0f01181723ebe990154dec2025f3ddcddb4f5f"
+    },
+    "off_peak_dates": [],
+    "models": {
+      "pro_model": "deepseek-v4-pro",
+      "flash_model": "deepseek-flash",
+      "max_tokens": 16384,
+      "temperature": 0.0,
+      "reasoning_effort": "high",
+      "context_limit": 900000
+    }
+  },
+  "summary": {
+    "auto": {
+      "symbol_hit_rate": 1.0,
+      "exact_files_rate": 1.0,
+      "runs": 3,
+      "followup_reasons": {},
+      "no_progress_stops": 0,
+      "first_round_completed": 2,
+      "first_round_completion_rate": 0.6666666666666666,
+      "review_repairs": 0,
+      "verified": 3,
+      "unverified": 0,
+      "passed": 3,
+      "completed": 2,
+      "pass_rate": 1.0,
+      "completion_rate": 0.6666666666666666,
+      "reported": 2,
+      "passed_unreported": 1,
+      "false_complete": 0,
+      "false_complete_rate": 0.0,
+      "budget_stops": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "statuses": {
+        "complete": 2,
+        "unverified": 1
+      },
+      "p50": 8.453,
+      "p95": 9.7749,
+      "mean_seconds": 8.413,
+      "total_cny": 0.02809424,
+      "requests": 18,
+      "mean_cny": 0.009364746666666666,
+      "cny_per_completed": 0.01404712,
+      "cny_per_pass": 0.009364746666666666,
+      "pro_requests": 0,
+      "flash_requests": 18,
+      "prompt_tokens": 22348,
+      "output_tokens": 4698,
+      "cached_tokens": 13312,
+      "pro_request_rate": 0.0,
+      "cache_hit_rate": 0.5956685161983175
+    }
+  },
+  "trials": [
+    {
+      "case": "go",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00862 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "bounds.go"
+      ],
+      "reported": true,
+      "seconds": 8.453,
+      "error": null,
+      "cost_cny": 0.00942216,
+      "requests": 6,
+      "prompt_tokens": 7682,
+      "output_tokens": 1564,
+      "cached_tokens": 4608,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "localization": {
+        "symbol_hit": true,
+        "exact_files": true
+      },
+      "repeat": 1,
+      "patch_sha256": "d9b7c78659438029195d634a25e4559840dfa3cf217d75c355184e73afabf473",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 6.7753
+    },
+    {
+      "case": "java",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00861 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 1,
+          "unresolved_tool_errors": 0,
+          "net_files": 1,
+          "edit_gap": ""
+        }
+      ],
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "complete",
+      "budget_reached": false,
+      "net_changes": [
+        "Quota.java"
+      ],
+      "reported": true,
+      "seconds": 7.0111,
+      "error": null,
+      "cost_cny": 0.007728479999999999,
+      "requests": 6,
+      "prompt_tokens": 7176,
+      "output_tokens": 1173,
+      "cached_tokens": 4224,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "localization": {
+        "symbol_hit": true,
+        "exact_files": true
+      },
+      "repeat": 1,
+      "patch_sha256": "44fc0c732c7c5429ea1ab69a1a07899507c68461d5668d4e99b8c3ae3d29d05f",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.868
+    },
+    {
+      "case": "typescript",
+      "variant": "auto",
+      "route": "auto · 常规任务 · Flash 规划 → 预留复核 ¥0.00863 → Flash 执行 → Flash 复核",
+      "rounds": [
+        {
+          "write_attempts": 2,
+          "unresolved_tool_errors": 0,
+          "net_files": 2,
+          "edit_gap": ""
+        }
+      ],
+      "followups": [],
+      "review_repairs": 0,
+      "agent_status": "unverified",
+      "budget_reached": false,
+      "net_changes": [
+        "keys.ts",
+        "route.ts"
+      ],
+      "reported": false,
+      "seconds": 9.7749,
+      "error": null,
+      "cost_cny": 0.010943600000000001,
+      "requests": 6,
+      "prompt_tokens": 7490,
+      "output_tokens": 1961,
+      "cached_tokens": 4480,
+      "flash_requests": 6,
+      "pro_requests": 0,
+      "estimated_requests": 0,
+      "unpriced_requests": 0,
+      "localization": {
+        "symbol_hit": true,
+        "exact_files": true
+      },
+      "repeat": 1,
+      "patch_sha256": "5ed3021dcaed411954e38cc8536c19bc9ab2b43ca72d995537bead1c69231ad0",
+      "passed": true,
+      "false_complete": false,
+      "grading_seconds": 0.8178
+    }
+  ]
+}
